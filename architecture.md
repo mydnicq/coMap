@@ -7,6 +7,14 @@ This is a target architecture and a decision guide. Apply it incrementally.
 > **Complexity drives the layer, not the pattern.**
 > Start with the simplest shape that keeps domain rules in the domain, and extract a use case when the operation earns one.
 
+## Three pillars
+
+1. Consistent architecture: apply the layers and dependency rules in this document.
+2. Feature traceability: one feature verb across layers. Each use case maps to a feature.
+3. Discoverable code: follow the `write-discoverable-code` skill for names, types, doc comments, and strings.
+
+Project docs take precedence over external skills.
+
 ## 1. Effect primitives
 
 | Need | Use |
@@ -28,8 +36,8 @@ No `Result` union. No numeric error registry. No Zod. No Drizzle.
 | Layer | Visibility | Responsibility | May call |
 |---|---|---|---|
 | Entry (`http/**`, `mcp/**`, `live/**`) | Public | Auth context, Schema validation, delegate | Domain `*.service`, shared schemas and errors |
-| Service (`*.service.ts`) | Public to other domains | Capability boundary, orchestration, wiring | Own `use-cases`, own `repo` (trivial single-step only), own `domain`, own `ports`, other domains' `*.service`, shared |
-| Use case (`use-cases/*.ts`) | Private | One atomic business operation, transaction, invariants, required side effects | Own `repo`, own `domain`, own `ports`, shared |
+| Service (`*.service.ts`) | Public to other domains | Capability boundary, wiring, compose own use cases | Own `use-cases`, own `repo` (trivial single-step only), own `domain`, own `ports`, shared |
+| Use case (`use-cases/*.ts`) | Private | One atomic business operation, transaction when top-level, invariants, required side effects | Own `repo`, own `domain`, own `ports`, other domains' `*.service`, shared |
 | Domain (`domain.ts`) | Private | Pure rules: ownership, state transitions, policies | Shared schemas, errors, types only |
 | Repo (`repo.ts`) | Private | Effect SQL queries; decodes rows with Schema | `SqlClient`, own domain schemas, shared |
 | Port (`ports.ts`) | Private contract | A capability the domain needs, with no mechanism | Types only |
@@ -51,7 +59,31 @@ http handler / mcp tool / live stream
 
 No neutral `workflows/` or `orchestrations/` folder. Cross-domain orchestration belongs to the domain that owns the outcome.
 
-## 3. Service vs use case
+## 3. Features, services, and use cases
+
+A feature is a user-visible capability with one verb phrase, such as `rename map` or `delete map`.
+
+- Each feature has one owning domain. Other domains join through public services.
+- Each use case maps to one feature operation. Multiple short use cases per feature are fine.
+- Each use case includes the feature verb and entity, adjacent in its name. The primary use case carries exactly that name. Supporting use cases add a prefix or suffix.
+- A use case's logic lives in one file inside its owning domain. Do not split it across files.
+- A feature may combine use cases from several domains. Use them through each domain's public service.
+- Cross-domain orchestration lives in the owning use case. The service delegates to it.
+- Put the verb and entity in every layer:
+
+| Place | Form | Example |
+|---|---|---|
+| HttpApi endpoint | camelCase | `renameMap` in group `maps` |
+| MCP tool | snake_case | `rename_map` |
+| Use case file (when one exists) | kebab-case | `rename-map.ts` |
+| Use case factory | camelCase | `makeRenameMap` |
+| `Effect.fn` span | `Domain.<name>` | `Maps.renameMap` |
+| Service method | camelCase | `maps.renameMap(...)` |
+| Web command or query | PascalCase | `RenameMap`, `GetMap` |
+
+- Use `Effect.fn` once, on the code that does the work. The service delegate stays plain.
+- To change or remove a feature, search the case-insensitive pattern `rename.?map`. It finds every layer, its use case, and its tests.
+- No separate feature document. The naming pattern is the key.
 
 Start with one public service per domain. Extract use cases on evidence.
 
@@ -63,42 +95,48 @@ Start with one public service per domain. Extract use cases on evidence.
 | Required side effect | Use case with a port or outbox |
 | Reused by multiple service methods | Use case |
 | Nontrivial branching, state machine, or policy | Use case |
-| Cross-domain orchestration or atomic cross-domain write | Owning domain's service |
+| Cross-domain orchestration or atomic cross-domain write | Owning domain's use case |
 | Method grows past ~20–30 lines | Extract a use case |
 
 Trivial method in the service:
 
 ```ts
-const get = Effect.fn("Maps.get")(function*(mapId: MapId) {
-  const map = yield* repo.findById(mapId)
+const getMap = Effect.fn("Maps.getMap")(function*(mapId: MapId) {
+  const map = yield* repo.findMapById(mapId)
   if (map === undefined) return yield* new MapNotFound({ mapId })
   return map
 })
 ```
 
-Extracted use case:
+Extracted use case as a factory:
 
 ```ts
 // use-cases/create-map.ts
-export const createMap = Effect.fn("Maps.createMap")(function*(input: {
-  actor: AuthUser
-  title: string
-}) {
-  const sql = yield* SqlClient.SqlClient
-  return yield* sql.withTransaction(
-    Effect.gen(function*() {
-      const map = yield* repo.insertMap({ ownerId: input.actor.id, title: input.title })
-      yield* repo.insertNode({ mapId: map.id, kind: "root" })
-      return map
-    })
-  )
-})
+export interface CreateMapDeps {
+  readonly sql: SqlClient.SqlClient
+  readonly repo: MapsRepo
+}
+
+export const makeCreateMap = ({ sql, repo }: CreateMapDeps) =>
+  Effect.fn("Maps.createMap")(function*(input: {
+    actor: AuthUser
+    title: string
+  }) {
+    return yield* sql.withTransaction(
+      Effect.gen(function*() {
+        const map = yield* repo.insertMap({ ownerId: input.actor.id, title: input.title })
+        yield* repo.insertNode({ mapId: map.id, kind: "root" })
+        return map
+      })
+    )
+  })
 ```
 
-The service exposes it:
+The service layer acquires dependencies once and passes them in:
 
 ```ts
-create: (input) => createMap(input),
+const createMap = makeCreateMap({ sql, repo })
+return Service.of({ createMap })
 ```
 
 ## 4. One service first, split on evidence
@@ -186,6 +224,9 @@ Not built now. Use this pattern when a side effect must not be lost.
 - Set the HTTP status with the `httpApiStatus` annotation. Do not map statuses in services.
 - Map infrastructure failures (SQL, decode, transport) to server-side tagged errors at the service boundary. Include an operation label and `Schema.Defect()` for the cause.
 - Bugs and impossible states stay defects (`Effect.die`).
+- Server-only errors stay in the server. Do not declare them on `HttpApi` endpoints.
+- Entry handlers convert server-only errors to defects (`Effect.die`). HTTP returns 500.
+- MCP tools return safe tool errors. Never send defect details to the agent.
 - `HttpApi` returns 400 for invalid input before the handler runs.
 - No numeric error code registry. The tag is the stable code.
 - The client receives declared errors unchanged. Transport and decode failures become `HttpApiClientError`.
@@ -210,7 +251,7 @@ export class MapNotFound extends Schema.TaggedError<MapNotFound>()(
 
 ```ts
 // packages/shared/src/api/maps.ts
-HttpApiEndpoint.patch("rename", "/:id", {
+HttpApiEndpoint.patch("renameMap", "/:id", {
   params: { id: Schema.String },
   payload: Schema.Struct({ title: Schema.NonEmptyString }),
   success: Map,
@@ -220,43 +261,48 @@ HttpApiEndpoint.patch("rename", "/:id", {
 
 ```ts
 // packages/server/src/http/maps.ts
-rename: ({ params, payload }) =>
-  maps.rename({ mapId: params.id, title: payload.title })
+renameMap: ({ params, payload }) =>
+  maps.renameMap({ mapId: params.id, title: payload.title })
 ```
 
 Never ignore a failed Effect. Never catch a defect as a domain error.
 
 ## 9. Transactions
 
-- A use case owns its transaction when it is the top-level call: `sql.withTransaction(effect)`.
-- A service owns the transaction when it composes its own use cases and other domains' public services atomically.
-- Use cases stay single-domain. They never call another use case or another domain.
+- The top-level use case or service owns the transaction: `sql.withTransaction(effect)`.
+- Use cases may call other domains' public services. They never call their own service, another use case, or another domain's internals.
+- A service composes only its own use cases. Cross-domain orchestration lives in the owning use case.
 - Effect SQL keeps the transaction connection in the fiber context. Any statement in the same effect joins it, across domains.
 - Nested `sql.withTransaction` becomes a savepoint. Only the outermost owner commits or rolls back.
 - `sql.afterCommit` runs after the outermost commit.
 - Cross-domain atomicity is an explicit decision. Prefer one owning write, or an outbox plus idempotent retries.
 - No domain writes another domain's tables. Cross-domain access goes through the public service or a port adapter.
-- Repos read `SqlClient` from context inside the Effect. Never capture it at module scope.
+- Service layers acquire `SqlClient` and other services once. They pass them to repo and use case factories.
+- Public service methods carry no requirements.
 - Keep transactions short. SQLite has one writer.
 - No network I/O inside a transaction.
 
 ```ts
-// domains/maps/maps.service.ts — owns the outcome
-const history = yield* History.Service
+// domains/maps/use-cases/delete-map.ts
+export interface DeleteMapDeps {
+  readonly sql: SqlClient.SqlClient
+  readonly repo: MapsRepo
+  readonly history: History.Interface
+}
 
-const deleteMap = Effect.fn("Maps.deleteMap")(function*(command: {
-  actor: AuthUser
-  mapId: MapId
-}) {
-  const sql = yield* SqlClient.SqlClient
-  return yield* sql.withTransaction(
-    Effect.gen(function*() {
-      const deleted = yield* deleteMapUseCase(command)  // own use case
-      yield* history.recordDeleted(command.mapId)       // other domain's public service
-      return deleted
-    })
-  )
-})
+export const makeDeleteMap = ({ sql, repo, history }: DeleteMapDeps) =>
+  Effect.fn("Maps.deleteMap")(function*(command: {
+    actor: AuthUser
+    mapId: MapId
+  }) {
+    return yield* sql.withTransaction(
+      Effect.gen(function*() {
+        const deleted = yield* repo.deleteMap(command.mapId)
+        yield* history.recordDeleted(command.mapId)
+        return deleted
+      })
+    )
+  })
 ```
 
 ## 10. File layout
@@ -317,13 +363,16 @@ Rules:
 - Consumers import the namespace and access `Maps.Service` and `Maps.layer`.
 - Other domains import through the domain `index.ts`. That barrel relays the leaf identity: `export { Maps } from "./maps.service.ts"`.
 - Inside a domain, import siblings directly from their leaf files. Add no other re-export facades.
+- Service layers acquire dependencies once. They pass them to repo and use case factories.
+- Public service methods carry no requirements.
+- The service passes each use case operation straight through. Add no extra `Effect.fn`.
 - No central schema registry.
 
 ```ts
 // domains/maps/maps.service.ts
 export interface Interface {
-  readonly get: (mapId: MapId) => Effect.Effect<Map, MapNotFound>
-  readonly rename: (command: { mapId: MapId; title: string }) => Effect.Effect<Map, MapNotFound>
+  readonly getMap: (mapId: MapId) => Effect.Effect<Map, MapNotFound>
+  readonly renameMap: (command: { mapId: MapId; title: string }) => Effect.Effect<Map, MapNotFound>
 }
 
 export class Service extends Context.Service<Service, Interface>()("maps/Maps") {}
@@ -331,8 +380,11 @@ export class Service extends Context.Service<Service, Interface>()("maps/Maps") 
 export const layer = Layer.effect(
   Service,
   Effect.gen(function*() {
-    const get = Effect.fn("Maps.get")(function*(mapId: MapId) { /* ... */ })
-    return Service.of({ get, rename })
+    const sql = yield* SqlClient.SqlClient
+    const repo = createMapsRepo(sql)
+    const getMap = makeGetMap({ sql, repo })
+    const renameMap = makeRenameMap({ sql, repo })
+    return Service.of({ getMap, renameMap })
   })
 )
 
@@ -344,8 +396,8 @@ export * as Maps from "./maps.service.ts"
 | From | Allowed |
 |---|---|
 | Entry (`http`, `mcp`, `live`) | Any domain's public `*.service`, shared schemas and errors |
-| Service | Own `use-cases`, own `repo` (trivial only), own `domain`, own `ports`, other domains' `*.service`, shared |
-| Use case | Own `repo`, own `domain`, own `ports`, shared |
+| Service | Own `use-cases`, own `repo` (trivial only), own `domain`, own `ports`, shared |
+| Use case | Own `repo`, own `domain`, own `ports`, other domains' `*.service`, shared |
 | Domain | Shared schemas, errors, types only |
 | Repo | `SqlClient`, own domain schemas, shared |
 | Port | Types only |
@@ -353,10 +405,13 @@ export * as Maps from "./maps.service.ts"
 | Web component | Own domain queries, commands, components, shared |
 | Web query or command | Shared `HttpApi`, web `api/client.ts` |
 
+Domain service dependencies form a DAG. A cycle needs a port or an event.
+
 Forbidden:
 
 - Entry → repo, use case, or domain internals.
-- Use case → another use case, another domain's service, or another domain's internals.
+- Use case → own domain's service, another use case, or another domain's internals.
+- Service → another domain's service or internals.
 - Domain → repo or infrastructure.
 - Cross-domain import of another domain's `repo`, `domain`, or `use-cases`.
 - Web component → `fetch` or `HttpApiClient` directly.
@@ -387,7 +442,7 @@ Forbidden:
 - `AUTH=test` provides a fixed test session. The server refuses it in production.
 - The local coding agent verifies UI with the `use-my-browser` CDP skill on a real browser.
 - Effect UI DevTools MCP can inspect Component state, Messages, and Commands.
-- Infrastructure failures map to tagged errors at the service boundary. Backend tests check the response.
+- Infrastructure failures map to tagged errors at the service boundary. Entry handlers convert server-only errors to defects (500). Backend tests check the response.
 
 ## 14. Enforcement (planned)
 
@@ -399,7 +454,9 @@ Forbidden:
 
 - Entry with SQL, ownership checks, or multi-step business logic.
 - Service owning an invariant that a use case should enforce.
-- Use case calling another use case or another domain's service.
+- Use case calling its own domain's service, another use case, or another domain's internals.
+- Service calling another domain's service instead of delegating to the owning use case.
+- Public service method that carries Effect requirements.
 - Service reaching into another domain's repo or use case.
 - Web component calling `fetch` or `HttpApiClient` directly.
 - Service or use case that exists only to satisfy a naming rule.
@@ -420,3 +477,4 @@ Forbidden:
 - Migrations are forward-only. Never edit an applied file. They run at server startup.
 - Future: change timeline. Do not build now. When built, write changes in the same transaction as the business change.
 - Auth: WorkOS middleware provides the current user for HTTP and MCP. `AUTH=test` is test-only.
+- Server-only errors never appear in `HttpApi` declarations.

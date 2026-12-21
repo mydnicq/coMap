@@ -1,0 +1,14 @@
+{
+  "name": "@comap/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/main.ts"
+  },
+  "dependencies": {
+    "@comap/shared": "workspace:*",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/sql-sqlite-bun": "4.2.1",
+    "effect": "4.2.1"
+  }
+}
