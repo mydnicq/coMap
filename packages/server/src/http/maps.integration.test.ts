@@ -1,0 +1,343 @@
+import { Database } from "bun:sqlite";
+
+import { Api, MapId } from "@comap/shared";
+import { afterAll, assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+
+import {
+  makeTestComapDatabase,
+  makeTestComapServerLayer,
+} from "../comap-server-test-fixture.ts";
+
+const testDatabase = makeTestComapDatabase();
+const TestServerLayer = makeTestComapServerLayer(testDatabase.databasePath);
+
+afterAll(() => {
+  testDatabase.removeTestDatabase();
+});
+
+const runSqliteDatabase = (
+  databasePath: string,
+  operation: (database: Database) => void
+) => {
+  const database = new Database(databasePath);
+  try {
+    operation(database);
+  } finally {
+    database.close();
+  }
+};
+
+const updateMapOwnerId = (
+  databasePath: string,
+  mapId: MapId,
+  ownerId: string
+) => {
+  runSqliteDatabase(databasePath, (database) => {
+    database.run("UPDATE maps SET owner_id = ? WHERE id = ?", [ownerId, mapId]);
+  });
+};
+
+const updateMapSchemaVersion = (
+  databasePath: string,
+  mapId: MapId,
+  schemaVersion: number
+) => {
+  runSqliteDatabase(databasePath, (database) => {
+    database.run("UPDATE maps SET schema_version = ? WHERE id = ?", [
+      schemaVersion,
+      mapId,
+    ]);
+  });
+};
+
+const executeRawMapPost = (payload: unknown) =>
+  HttpClient.execute(
+    HttpClientRequest.post("/api/maps").pipe(
+      HttpClientRequest.bodyJsonUnsafe(payload)
+    )
+  );
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+describe("Maps HTTP integration", () => {
+  it.live(
+    "Create freeform map → returns MapDetail with schemaVersion 1, one node of kind node labeled with the title, and zero edges",
+    () =>
+      Effect.gen(function* createFreeformMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const detail = yield* client.maps.createMap({
+          payload: { title: "Checkout system", mapType: "freeform" },
+        });
+
+        assert.strictEqual(detail.map.title, "Checkout system");
+        assert.strictEqual(detail.map.mapType, "freeform");
+        assert.strictEqual(detail.map.schemaVersion, 1);
+        assert.strictEqual(detail.nodes.length, 1);
+        assert.deepStrictEqual(
+          detail.nodes.map((node) => ({
+            data: node.data,
+            kind: node.kind,
+            label: node.label,
+            ordinal: node.ordinal,
+          })),
+          [
+            {
+              data: {},
+              kind: "node",
+              label: "Checkout system",
+              ordinal: null,
+            },
+          ]
+        );
+        assert.strictEqual(detail.edges.length, 0);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Create flowchart map → returns MapDetail with one start node labeled with the title and zero edges",
+    () =>
+      Effect.gen(function* createFlowchartMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const detail = yield* client.maps.createMap({
+          payload: { title: "Order flow", mapType: "flow" },
+        });
+
+        assert.strictEqual(detail.map.title, "Order flow");
+        assert.strictEqual(detail.map.mapType, "flow");
+        assert.strictEqual(detail.map.schemaVersion, 1);
+        assert.strictEqual(detail.nodes.length, 1);
+        assert.deepStrictEqual(
+          detail.nodes.map((node) => ({
+            kind: node.kind,
+            label: node.label,
+          })),
+          [{ kind: "start", label: "Order flow" }]
+        );
+        assert.strictEqual(detail.edges.length, 0);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Create sequence map → returns MapDetail with zero nodes and zero edges",
+    () =>
+      Effect.gen(function* createSequenceMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const detail = yield* client.maps.createMap({
+          payload: { title: "Payment flow", mapType: "sequence" },
+        });
+
+        assert.strictEqual(detail.map.title, "Payment flow");
+        assert.strictEqual(detail.map.mapType, "sequence");
+        assert.strictEqual(detail.map.schemaVersion, 1);
+        assert.strictEqual(detail.nodes.length, 0);
+        assert.strictEqual(detail.edges.length, 0);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Create ER map → returns MapDetail with zero nodes and zero edges",
+    () =>
+      Effect.gen(function* createErMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const detail = yield* client.maps.createMap({
+          payload: { title: "Shop data model", mapType: "er" },
+        });
+
+        assert.strictEqual(detail.map.title, "Shop data model");
+        assert.strictEqual(detail.map.mapType, "er");
+        assert.strictEqual(detail.map.schemaVersion, 1);
+        assert.strictEqual(detail.nodes.length, 0);
+        assert.strictEqual(detail.edges.length, 0);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Create map with empty title → returns HTTP 400 and creates no map",
+    () =>
+      Effect.gen(function* createMapWithEmptyTitle() {
+        const client = yield* HttpApiClient.make(Api);
+        const before = yield* client.maps.listMaps();
+
+        const response = yield* executeRawMapPost({
+          title: "",
+          mapType: "freeform",
+        });
+
+        assert.strictEqual(response.status, 400);
+        const after = yield* client.maps.listMaps();
+        assert.strictEqual(after.length, before.length);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Create map with invalid mapType → returns HTTP 400 and creates no map",
+    () =>
+      Effect.gen(function* createMapWithInvalidType() {
+        const client = yield* HttpApiClient.make(Api);
+        const before = yield* client.maps.listMaps();
+
+        const response = yield* executeRawMapPost({
+          title: "Invalid type map",
+          mapType: "gantt",
+        });
+
+        assert.strictEqual(response.status, 400);
+        const after = yield* client.maps.listMaps();
+        assert.strictEqual(after.length, before.length);
+        assert.isFalse(after.some((map) => map.title === "Invalid type map"));
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "List maps after create → includes the created maps for the current user and returns public Map fields only",
+    () =>
+      Effect.gen(function* listMapsAfterCreate() {
+        const client = yield* HttpApiClient.make(Api);
+        const freeform = yield* client.maps.createMap({
+          payload: { title: "Listed freeform", mapType: "freeform" },
+        });
+        const sequence = yield* client.maps.createMap({
+          payload: { title: "Listed sequence", mapType: "sequence" },
+        });
+
+        const maps = yield* client.maps.listMaps();
+        assert.isTrue(maps.some((map) => map.id === freeform.map.id));
+        assert.isTrue(maps.some((map) => map.id === sequence.map.id));
+
+        const rawResponse = yield* HttpClient.get("/api/maps");
+        assert.strictEqual(rawResponse.status, 200);
+        const rawMaps: unknown = yield* rawResponse.json;
+        assert.isTrue(Array.isArray(rawMaps));
+        if (!Array.isArray(rawMaps)) {
+          return;
+        }
+        const rawMapList: readonly unknown[] = rawMaps;
+        assert.strictEqual(rawMapList.length, maps.length);
+        for (const rawMap of rawMapList) {
+          assert.isTrue(isPlainRecord(rawMap));
+          if (!isPlainRecord(rawMap)) {
+            continue;
+          }
+          assert.deepStrictEqual(Object.keys(rawMap).toSorted(), [
+            "createdAt",
+            "id",
+            "mapType",
+            "schemaVersion",
+            "title",
+            "updatedAt",
+          ]);
+        }
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Get map after create → returns title, type, schema version, and nodes",
+    () =>
+      Effect.gen(function* getMapAfterCreate() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Readable flow", mapType: "flow" },
+        });
+
+        const detail = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+
+        assert.strictEqual(detail.map.id, created.map.id);
+        assert.strictEqual(detail.map.title, "Readable flow");
+        assert.strictEqual(detail.map.mapType, "flow");
+        assert.strictEqual(detail.map.schemaVersion, 1);
+        assert.deepStrictEqual(
+          detail.nodes.map((node) => ({
+            kind: node.kind,
+            label: node.label,
+          })),
+          [{ kind: "start", label: "Readable flow" }]
+        );
+        assert.strictEqual(detail.edges.length, 0);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live("Get unknown map id → returns MapNotFound with HTTP 404", () =>
+    Effect.gen(function* getUnknownMap() {
+      const client = yield* HttpApiClient.make(Api);
+      const unknownMapId = MapId.make(crypto.randomUUID());
+
+      const error = yield* client.maps
+        .getMap({ params: { id: unknownMapId } })
+        .pipe(Effect.flip);
+
+      assert.strictEqual(error._tag, "MapNotFound");
+    }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Get map owned by another user → returns MapNotFound with HTTP 404",
+    () =>
+      Effect.gen(function* getOtherUserMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Other owner map", mapType: "sequence" },
+        });
+        updateMapOwnerId(
+          testDatabase.databasePath,
+          created.map.id,
+          "another-user"
+        );
+
+        const error = yield* client.maps
+          .getMap({ params: { id: created.map.id } })
+          .pipe(Effect.flip);
+
+        assert.strictEqual(error._tag, "MapNotFound");
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "List maps with a map owned by another user → excludes the other user's map",
+    () =>
+      Effect.gen(function* listMapsWithOtherUserMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const ownMap = yield* client.maps.createMap({
+          payload: { title: "Owned list map", mapType: "er" },
+        });
+        const otherMap = yield* client.maps.createMap({
+          payload: { title: "Excluded other map", mapType: "er" },
+        });
+        updateMapOwnerId(
+          testDatabase.databasePath,
+          otherMap.map.id,
+          "another-user"
+        );
+
+        const maps = yield* client.maps.listMaps();
+
+        assert.isTrue(maps.some((map) => map.id === ownMap.map.id));
+        assert.isFalse(maps.some((map) => map.id === otherMap.map.id));
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Get map with an unsupported schema version → returns HTTP 500 and later list requests still work",
+    () =>
+      Effect.gen(function* getMapWithUnsupportedSchemaVersion() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Stored future schema", mapType: "freeform" },
+        });
+        updateMapSchemaVersion(testDatabase.databasePath, created.map.id, 999);
+
+        const response = yield* HttpClient.execute(
+          HttpClientRequest.get(`/api/maps/${created.map.id}`)
+        );
+
+        assert.strictEqual(response.status, 500);
+        const maps = yield* client.maps.listMaps();
+        assert.isTrue(maps.some((map) => map.id === created.map.id));
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+});

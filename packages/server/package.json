@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/main.ts"
+    "dev": "AUTH=test bun --watch src/main.ts"
   },
   "dependencies": {
     "@comap/shared": "workspace:*",

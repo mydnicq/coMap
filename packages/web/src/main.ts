@@ -1,21 +1,21 @@
-import { Effect, Layer, Schema } from "effect";
-import { BrowserHost, Html } from "effect/ui/html";
+import { Effect, Layer } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { Router } from "effect/ui";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
-const App = Html.component({
-  name: "App",
-  model: Schema.Null,
-  message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) => h.main(h.h1("coMap")),
-});
+import { App } from "./App.ts";
+import { AppRoute } from "./routes.ts";
 
 const root = document.querySelector<HTMLElement>("#root");
 if (root === null) {
   throw new Error("Missing #root element");
 }
 
-const Main = BrowserHost.mount(App, {}, root);
+const Main = BrowserHost.mount(App, Router.props(AppRoute), root).pipe(
+  Layer.provide([
+    BrowserRouter.layer({ routes: AppRoute }),
+    FetchHttpClient.layer,
+  ])
+);
 
 Layer.launch(Main).pipe(Effect.runFork);
