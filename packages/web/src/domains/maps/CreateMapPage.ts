@@ -4,8 +4,10 @@ import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ApiClient } from "../../api/client.ts";
+import { Icon } from "../../design-system/icons.ts";
+import { AppRoute } from "../../routes.ts";
 import { CreateMap } from "./commands.ts";
-import { listMapTypePresets, mapTypeDescription } from "./domain.ts";
+import { listMapTypePresets, mapTypeIcon, mapTypeTone } from "./domain.ts";
 
 const CreateMapMessage = UiSchema.TaggedEnum({
   UpdatedTitle: { title: Schema.String },
@@ -74,53 +76,84 @@ export const CreateMapPage = Html.component({
     },
     head: () => [Head.title("New map")],
     view: (h, model) => {
+      const titleId = h.id("title");
       const creating = h.isRunning(CreateMap) || model.submitting;
       return h.section(
-        h.h1("New map"),
-        h.form
-          .attr("novalidate", "")
-          .on("submit", CreateMapMessage.SubmittedCreateMapForm())
+        h.div
+          .class("page-top")
           .children(
-            h.div(
-              h.label.attr("for", h.id("title")).children("Title"),
-              h.input
-                .attrs({ id: h.id("title"), name: "title", type: "text" })
-                .value(model.title)
-                .on("input", ({ value }) =>
-                  CreateMapMessage.UpdatedTitle({ title: value })
-                )
-            ),
-            h.div(
-              h.label.attr("for", h.id("map-type")).children("Map type"),
-              h.select
-                .attrs({
-                  id: h.id("map-type"),
-                  name: "mapType",
-                  "aria-describedby": h.id("map-type-description"),
-                })
-                .value(model.mapType)
-                .on("change", ({ value }) =>
-                  CreateMapMessage.SelectedMapType({ value })
-                )
+            h.div.children(
+              h.h1("New map"),
+              h.p("Name the map and choose its shape.")
+            )
+          ),
+        h.div.class("card").children(
+          h.form
+            .class("new-map")
+            .attr("novalidate", "")
+            .on("submit", CreateMapMessage.SubmittedCreateMapForm())
+            .children(
+              h.label
+                .class("field")
+                .attr("for", titleId)
                 .children(
-                  listMapTypePresets().map((preset) =>
-                    h.option
-                      .key(preset.mapType)
+                  "Title",
+                  h.span.class("input").children(
+                    h.input
+                      .attrs({
+                        id: titleId,
+                        name: "title",
+                        type: "text",
+                        placeholder: "Untitled map",
+                      })
+                      .value(model.title)
+                      .on("input", ({ value }) =>
+                        CreateMapMessage.UpdatedTitle({ title: value })
+                      )
+                  )
+                ),
+              h.fieldset.class("presets").children(
+                h.legend("Map type"),
+                listMapTypePresets().map((preset) =>
+                  h.label.key(preset.mapType).children(
+                    h.span
+                      .class("tile")
+                      .attr("style", `--tone: ${mapTypeTone(preset.mapType)}`)
+                      .children(Icon(h, mapTypeIcon(preset.mapType))),
+                    h.span.children(
+                      preset.displayName,
+                      h.small(preset.description)
+                    ),
+                    h.input
+                      .attr("type", "radio")
+                      .attr("name", "preset")
                       .attr("value", preset.mapType)
-                      .children(preset.displayName)
+                      .checked(model.mapType === preset.mapType)
+                      .on("change", ({ value }) =>
+                        CreateMapMessage.SelectedMapType({ value })
+                      )
                   )
                 )
-            ),
-            h.p
-              .attr("id", h.id("map-type-description"))
-              .children(mapTypeDescription(model.mapType)),
-            model.error !== null &&
-              h.p.attr("role", "alert").children(model.error),
-            h.button
-              .attr("type", "submit")
-              .disabled(model.title.trim() === "" || creating)
-              .children(creating ? "Creating…" : "Create map")
-          )
+              ),
+              model.error !== null &&
+                h.div
+                  .class("notice danger")
+                  .children(Icon(h, "warning"), h.span(model.error)),
+              h.div.class("actions").children(
+                h.a
+                  .class("btn quiet")
+                  .attr("href", AppRoute.Index.href())
+                  .children("Cancel"),
+                h.button
+                  .attr("type", "submit")
+                  .class("btn primary")
+                  .disabled(model.title.trim() === "" || creating)
+                  .children(
+                    creating ? "Creating…" : [Icon(h, "plus"), "Create map"]
+                  )
+              )
+            )
+        )
       );
     },
   })

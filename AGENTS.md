@@ -13,3 +13,5 @@ Read `architecture.md` before any change.
 # Code
 
 Follow the `write-discoverable-code` skill for all code.
+
+Read `.pi/skills/design-system/SKILL.md` before any UI change. Use `packages/web/src/design-system/`. `design-system.html` is the visual reference.

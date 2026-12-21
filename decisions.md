@@ -17,6 +17,7 @@
 | Auth | WorkOS AuthKit. Google sign-in in the browser. WorkOS OAuth for MCP. VM is public. The app enforces auth |
 | Live updates | SSE. Effect UI `Query.StreamService` |
 | Verification | CI: backend tests only, `@effect/vitest`. Prefer the real server and SQLite; mocks are allowed when useful. CI auth: `AUTH=test` test session; the server refuses it in production. UI: local agent drives Chrome via the `use-my-browser` CDP skill |
+| Design system | Tokens and CSS components in `packages/web/src/design-system/`. Project skill `.pi/skills/design-system/SKILL.md`. `design-system.html` is the visual reference |
 | Deployment | exe.dev VM. Public GitHub repo. GitHub Actions release builds. Compiled Bun binary under systemd. SQLite file on the VM disk |
 
 ## Tooling

@@ -14,6 +14,8 @@ Before any change, read `AGENTS.md`, `decisions.md`, and `architecture.md` in th
 
 Before writing or renaming any code, use the `write-discoverable-code` skill. Read its `SKILL.md` first. If the skill is not loaded, read `~/.pi/agent/skills/write-discoverable-code/SKILL.md`. Apply all its rules: searchable names, branded IDs, doc comments, searchable strings, one concept per file, and colocated tests.
 
+For any UI change, read `.pi/skills/design-system/SKILL.md` and follow it. Use `packages/web/src/design-system/` and `design-system.html`.
+
 Work only on the task you receive. Keep changes small and inside the architecture boundaries.
 
 Do not commit, push, or edit the docs unless the task says so.

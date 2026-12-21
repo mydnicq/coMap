@@ -1,6 +1,22 @@
 import { currentMapTypePreset, listCurrentMapTypePresets } from "@comap/shared";
 import type { MapType, MapTypePreset } from "@comap/shared";
 
+import type { IconName } from "../../design-system/icons.ts";
+
+const mapTypeIcons: Record<MapType, IconName> = {
+  freeform: "nodes",
+  sequence: "sequence",
+  er: "entity",
+  flow: "flow",
+};
+
+const mapTypeTones: Record<MapType, string> = {
+  freeform: "var(--blue)",
+  sequence: "var(--violet)",
+  er: "var(--mint)",
+  flow: "var(--amber)",
+};
+
 /** Lists the current map type presets in display order for the create form. */
 export const listMapTypePresets = (): readonly MapTypePreset[] =>
   listCurrentMapTypePresets();
@@ -17,3 +33,14 @@ export const mapTypeDisplayName = (mapType: MapType): string =>
 /** Returns the description for one map type from its current preset. */
 export const mapTypeDescription = (mapType: MapType): string =>
   findCurrentMapTypePreset(mapType)?.description ?? "";
+
+/** Returns the design system icon for one map type. */
+export const mapTypeIcon = (mapType: MapType): IconName =>
+  mapTypeIcons[mapType];
+
+/** Returns the design system color token for one map type. */
+export const mapTypeTone = (mapType: MapType): string => mapTypeTones[mapType];
+
+/** Returns the design system icon for a map node kind. */
+export const nodeKindIcon = (kind: string): IconName =>
+  kind === "start" ? "flow" : "nodes";

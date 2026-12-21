@@ -431,6 +431,7 @@ Forbidden:
 - Keep a collection as one stream query entry per scope. Fold pushed changes into it.
 - Rules needed on both sides live in shared `rules.ts`. Client-only helpers live in `web/.../domain.ts`.
 - Match errors by tag. Map tags to UI copy in the component or a local helper.
+- Use the coMap design system in `packages/web/src/design-system/`. Read `.pi/skills/design-system/SKILL.md`. `design-system.html` is the visual reference.
 
 ## 13. Verification
 
