@@ -6,13 +6,13 @@ export default defineConfig({
   env: core.env,
   extends: [core, recommended],
   ignorePatterns: [...(core.ignorePatterns ?? []), "dist"],
+  rules: {
+    "unicorn/filename-case": "error",
+  },
   overrides: [
     {
-      files: [
-        "packages/web/src/App.ts",
-        "packages/web/src/domains/maps/*Page.ts",
-        "packages/server/migrations/*.ts",
-      ],
+      // Migrations use the immutable `<id>_<name>.ts` naming convention.
+      files: ["packages/server/migrations/*.ts"],
       rules: {
         "unicorn/filename-case": "off",
       },

@@ -46,6 +46,14 @@ const iconPaths = {
   sequence: "M4 3h5v4H4zM15 3h5v4h-5zM6.5 7v14M17.5 7v14M7 11h10M7 16h10",
   entity: "M2 5h8v14H2zM14 5h8v14h-8zM2 9h8M14 9h8M10 13h4",
   flow: "M9 2h6v6H9zM12 8v5M5 16v-3h14v3M2 16h6v6H2zM16 16h6v6h-6z",
+  freeformMap:
+    "M11 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM21.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM7 20a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM10.5 10.3l5.9-3.9M10.75 13.25l6 2.7M7 14.8l-1.3 3.3",
+  sequenceDiagram:
+    "M2 2.5h6v4H2zM16 2.5h6v4h-6zM5 6.5v15M19 6.5v15M5 11h11m-2.5-2.5L16 11l-2.5 2.5M19 17.5H8m2.5-2.5L8 17.5l2.5 2.5",
+  entityRelationshipDiagram:
+    "M1.5 4.5H7v15H1.5zM17 4.5h5.5v15H17zM1.5 8.5H7M17 8.5h5.5M7 13h10M10 10.5v5M17 9.5 13 13l4 3.5",
+  flowchart:
+    "M4.5 2h3a2.5 2.5 0 0 1 0 5h-3a2.5 2.5 0 0 1 0-5ZM6 7v5M1.5 16.5 6 12l4.5 4.5L6 21zM10.5 16.5H15M15 13.5h7v6h-7zM18.5 13.5V8m-2.5 2.5L18.5 8l2.5 2.5M21 4.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z",
 } as const;
 
 /** Renders one design system icon as decorative SVG. */

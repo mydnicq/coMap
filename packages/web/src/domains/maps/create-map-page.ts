@@ -7,7 +7,8 @@ import { ApiClient } from "../../api/client.ts";
 import { Icon } from "../../design-system/icons.ts";
 import { AppRoute } from "../../routes.ts";
 import { CreateMap } from "./commands.ts";
-import { listMapTypePresets, mapTypeIcon, mapTypeTone } from "./domain.ts";
+import { MapTypeIcon } from "./components/map-type-icon.ts";
+import { listMapTypePresets } from "./domain.ts";
 
 const CreateMapMessage = UiSchema.TaggedEnum({
   UpdatedTitle: { title: Schema.String },
@@ -116,10 +117,7 @@ export const CreateMapPage = Html.component({
                 h.legend("Map type"),
                 listMapTypePresets().map((preset) =>
                   h.label.key(preset.mapType).children(
-                    h.span
-                      .class("tile")
-                      .attr("style", `--tone: ${mapTypeTone(preset.mapType)}`)
-                      .children(Icon(h, mapTypeIcon(preset.mapType))),
+                    MapTypeIcon(h, preset.mapType),
                     h.span.children(
                       preset.displayName,
                       h.small(preset.description)

@@ -3,7 +3,7 @@ import { FetchHttpClient } from "effect/http";
 import { Router } from "effect/ui";
 import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
-import { App } from "./App.ts";
+import { App } from "./app.ts";
 import { AppRoute } from "./routes.ts";
 
 const root = document.querySelector<HTMLElement>("#root");

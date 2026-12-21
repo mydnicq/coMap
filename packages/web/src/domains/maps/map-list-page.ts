@@ -6,7 +6,7 @@ import { Html } from "effect/ui/html";
 import { ApiClient } from "../../api/client.ts";
 import { Icon } from "../../design-system/icons.ts";
 import { AppRoute } from "../../routes.ts";
-import { mapTypeDisplayName, mapTypeIcon, mapTypeTone } from "./domain.ts";
+import { MapTypeIcon } from "./components/map-type-icon.ts";
 import { ListMaps } from "./queries.ts";
 
 /** Page that lists the current user's maps with links to each map. */
@@ -70,22 +70,13 @@ export const MapListPage = Html.component({
                             AppRoute.Map.href({ params: { id: map.id } })
                           )
                           .children(
-                            h.span
-                              .class("tile")
-                              .attr(
-                                "style",
-                                `--tone: ${mapTypeTone(map.mapType)}`
-                              )
-                              .children(Icon(h, mapTypeIcon(map.mapType))),
+                            MapTypeIcon(h, map.mapType),
                             h.span
                               .class("map-row-copy")
                               .children(
                                 h.span
                                   .class("map-row-title")
-                                  .children(map.title),
-                                h.span
-                                  .class("map-row-type")
-                                  .children(mapTypeDisplayName(map.mapType))
+                                  .children(map.title)
                               ),
                             h.span
                               .class("map-row-arrow")

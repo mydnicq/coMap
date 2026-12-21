@@ -5,6 +5,7 @@
   .nav-link,
   .brand,
   .theme,
+  .toolbar,
   .intro,
   .card-link,
   .page-top,
@@ -511,5 +512,63 @@
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 1px 3px #17171a20;
+  }
+
+  .tile.map-type-tile {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    background: color-mix(in srgb, var(--tone) 14%, var(--surface));
+    --stroke-tone: 78%;
+    color: color-mix(in srgb, var(--tone) var(--stroke-tone), var(--ink));
+  }
+
+  .tile.map-type-tile[data-map-type="er"] {
+    --stroke-tone: 70%;
+  }
+
+  .tile.map-type-tile[data-map-type="flow"] {
+    --stroke-tone: 63%;
+  }
+
+  :root[data-theme="dark"] .map-type-tile {
+    --stroke-tone: 84%;
+  }
+
+  .tile.map-type-tile svg {
+    width: 18px;
+    height: 18px;
+    stroke-width: 1.75;
+  }
+
+  .map-type-tile::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 7px);
+    transform: translateX(-50%);
+    z-index: 100;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--ink);
+    color: var(--surface);
+    box-shadow: var(--raised);
+    font: var(--caption);
+    font-weight: 530;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .tile.map-type-tile:hover::after,
+  .tile.map-type-tile:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  .map-row,
+  .presets label {
+    overflow: visible;
   }
 }

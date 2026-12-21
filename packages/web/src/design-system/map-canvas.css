@@ -247,6 +247,236 @@
     overflow: hidden;
   }
 
+  /* Diagram canvas for rendered map diagrams (view-only). */
+  .canvas.diagram-canvas {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+
+  .diagram-viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .diagram-viewport.dragging,
+  .diagram-viewport.dragging .diagram-node {
+    cursor: grabbing;
+  }
+
+  .diagram-canvas .toolbar {
+    z-index: 2;
+  }
+
+  .diagram-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    color: var(--muted);
+    font: var(--body);
+    pointer-events: none;
+  }
+
+  .diagram-node {
+    box-sizing: border-box;
+    cursor: default;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    gap: 10px;
+    padding: 6px 12px 6px 8px;
+    border-radius: var(--radius-md);
+    line-height: 20px;
+  }
+
+  .diagram-node:hover {
+    border-color: var(--input-line);
+  }
+
+  .diagram-node .tile {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+  }
+
+  .diagram-node .tile svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .diagram-node.freeform,
+  .diagram-node.process {
+    border-radius: var(--radius-md);
+    padding: 6px 12px 6px 8px;
+  }
+
+  .diagram-node.participant {
+    border-radius: 10px;
+    padding: 6px 12px 6px 8px;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 580;
+  }
+
+  .diagram-node.entity {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 0;
+    padding: 0;
+    border-radius: 12px;
+    text-align: left;
+    overflow: hidden;
+  }
+
+  .diagram-node.entity > header,
+  .diagram-node.entity > .row {
+    flex: none;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    font-weight: 600;
+  }
+
+  .diagram-attributes {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    font: var(--caption);
+    color: var(--body-ink);
+    overflow: hidden;
+  }
+
+  .diagram-attribute {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 28px;
+    padding: 3px 12px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .diagram-attribute + .diagram-attribute {
+    border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  }
+
+  .diagram-node.start,
+  .diagram-node.end {
+    justify-content: center;
+    gap: 8px;
+    padding: 6px 16px 6px 10px;
+    border-radius: var(--radius-full);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .diagram-node.decision {
+    border: 0;
+    border-radius: 0;
+    padding: 0 26px;
+    background: var(--input-line);
+    box-shadow: none;
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    text-align: center;
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .diagram-node.decision::before {
+    content: "";
+    display: block;
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    width: calc(100% - 2px);
+    height: calc(100% - 2px);
+    border: 0;
+    border-radius: 0;
+    background: var(--surface);
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    z-index: 0;
+  }
+
+  .diagram-node.decision > span {
+    position: relative;
+    z-index: 1;
+  }
+
+  .diagram-node.unknown {
+    border-color: var(--connector);
+    color: var(--body-ink);
+    border-radius: var(--radius-md);
+    padding: 6px 12px 6px 8px;
+  }
+
+  .diagram-wires {
+    pointer-events: none;
+  }
+
+  .diagram-lifeline {
+    fill: none;
+    stroke: var(--connector);
+    stroke-width: 1.2;
+    stroke-dasharray: 4 5;
+    opacity: 0.7;
+  }
+
+  .diagram-edge {
+    fill: none;
+    stroke: var(--connector);
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .diagram-edge-label {
+    fill: var(--body-ink);
+    stroke: var(--surface);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .diagram-cardinality {
+    fill: var(--muted);
+    stroke: var(--surface);
+    stroke-width: 3px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .diagram-arrow {
+    fill: var(--connector);
+  }
+
+  .diagram-arrow path {
+    fill: var(--connector);
+    stroke: none;
+  }
+
   @media (max-width: 1180px) {
     .canvas {
       margin-bottom: 16px;

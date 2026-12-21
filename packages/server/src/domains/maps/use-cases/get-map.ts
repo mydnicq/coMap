@@ -1,5 +1,10 @@
 import type { AuthUser, MapDetail, MapId, MapTypePreset } from "@comap/shared";
-import { findMapTypePreset, MapNotFound } from "@comap/shared";
+import {
+  findEdgeKindPreset,
+  findMapTypePreset,
+  findNodeKindPreset,
+  MapNotFound,
+} from "@comap/shared";
 import { Effect, Result, Schema } from "effect";
 
 import { PersistenceError } from "../errors.ts";
@@ -21,10 +26,11 @@ const validateNodeData = (
   preset: MapTypePreset,
   node: MapDetail["nodes"][number]
 ) => {
-  if (preset.seedNode === null || node.kind !== preset.seedNode.kind) {
+  const kindPreset = findNodeKindPreset(preset, node.kind);
+  if (kindPreset === undefined) {
     return Effect.succeed(node);
   }
-  const validation = Schema.decodeResult(preset.seedNode.dataSchema)(node.data);
+  const validation = Schema.decodeResult(kindPreset.dataSchema)(node.data);
   if (Result.isFailure(validation)) {
     return Effect.fail(
       new PersistenceError({
@@ -34,6 +40,26 @@ const validateNodeData = (
     );
   }
   return Effect.succeed(node);
+};
+
+const validateEdgeData = (
+  preset: MapTypePreset,
+  edge: MapDetail["edges"][number]
+) => {
+  const kindPreset = findEdgeKindPreset(preset, edge.kind);
+  if (kindPreset === undefined) {
+    return Effect.succeed(edge);
+  }
+  const validation = Schema.decodeResult(kindPreset.dataSchema)(edge.data);
+  if (Result.isFailure(validation)) {
+    return Effect.fail(
+      new PersistenceError({
+        operation: "getMapValidateEdge",
+        cause: validation.failure,
+      })
+    );
+  }
+  return Effect.succeed(edge);
 };
 
 /** Loads one owned map with its nodes and edges. */
@@ -63,10 +89,13 @@ export const makeGetMap = ({ repo }: GetMapDeps) =>
     const validatedNodes = yield* Effect.all(
       nodes.map((node) => validateNodeData(preset, node))
     );
+    const validatedEdges = yield* Effect.all(
+      edges.map((edge) => validateEdgeData(preset, edge))
+    );
 
     return {
       map: toPublicMap(map),
       nodes: validatedNodes,
-      edges,
+      edges: validatedEdges,
     } satisfies MapDetail;
   });

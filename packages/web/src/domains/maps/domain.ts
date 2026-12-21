@@ -4,10 +4,10 @@ import type { MapType, MapTypePreset } from "@comap/shared";
 import type { IconName } from "../../design-system/icons.ts";
 
 const mapTypeIcons: Record<MapType, IconName> = {
-  freeform: "nodes",
-  sequence: "sequence",
-  er: "entity",
-  flow: "flow",
+  freeform: "freeformMap",
+  sequence: "sequenceDiagram",
+  er: "entityRelationshipDiagram",
+  flow: "flowchart",
 };
 
 const mapTypeTones: Record<MapType, string> = {
@@ -41,6 +41,15 @@ export const mapTypeIcon = (mapType: MapType): IconName =>
 /** Returns the design system color token for one map type. */
 export const mapTypeTone = (mapType: MapType): string => mapTypeTones[mapType];
 
+const nodeKindIcons: Record<string, IconName> = {
+  participant: "sequence",
+  entity: "entity",
+  start: "flow",
+  end: "flow",
+  process: "flow",
+  decision: "flow",
+};
+
 /** Returns the design system icon for a map node kind. */
 export const nodeKindIcon = (kind: string): IconName =>
-  kind === "start" ? "flow" : "nodes";
+  nodeKindIcons[kind] ?? "nodes";

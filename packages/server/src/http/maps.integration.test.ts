@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 
-import { Api, MapId } from "@comap/shared";
+import { Api, MapEdgeId, MapId, MapNodeId } from "@comap/shared";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -51,6 +51,64 @@ const updateMapSchemaVersion = (
       mapId,
     ]);
   });
+};
+
+const insertMapNode = (input: {
+  readonly mapId: MapId;
+  readonly kind: string;
+  readonly label: string;
+  readonly data: unknown;
+  readonly ordinal?: number | null;
+}): MapNodeId => {
+  const nodeId = MapNodeId.make(crypto.randomUUID());
+  const now = new Date().toISOString();
+  runSqliteDatabase(testDatabase.databasePath, (database) => {
+    database.run(
+      "INSERT INTO map_nodes (id, map_id, kind, label, data, ordinal, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [
+        nodeId,
+        input.mapId,
+        input.kind,
+        input.label,
+        JSON.stringify(input.data),
+        input.ordinal ?? null,
+        now,
+        now,
+      ]
+    );
+  });
+  return nodeId;
+};
+
+const insertMapEdge = (input: {
+  readonly mapId: MapId;
+  readonly kind: string;
+  readonly label?: string | null;
+  readonly sourceNodeId: MapNodeId;
+  readonly targetNodeId: MapNodeId;
+  readonly data: unknown;
+  readonly ordinal?: number | null;
+}): MapEdgeId => {
+  const edgeId = MapEdgeId.make(crypto.randomUUID());
+  const now = new Date().toISOString();
+  runSqliteDatabase(testDatabase.databasePath, (database) => {
+    database.run(
+      "INSERT INTO map_edges (id, map_id, kind, label, source_node_id, target_node_id, data, ordinal, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [
+        edgeId,
+        input.mapId,
+        input.kind,
+        input.label ?? null,
+        input.sourceNodeId,
+        input.targetNodeId,
+        JSON.stringify(input.data),
+        input.ordinal ?? null,
+        now,
+        now,
+      ]
+    );
+  });
+  return edgeId;
 };
 
 const executeRawMapPost = (payload: unknown) =>
@@ -338,6 +396,230 @@ describe("Maps HTTP integration", () => {
         assert.strictEqual(response.status, 500);
         const maps = yield* client.maps.listMaps();
         assert.isTrue(maps.some((map) => map.id === created.map.id));
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Get map with stored node positions and known kinds → returns nodes and edges with decoded data",
+    () =>
+      Effect.gen(function* getFlowMapWithDiagramData() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Renderable flow", mapType: "flow" },
+        });
+        const [startNode] = created.nodes;
+        assert.isDefined(startNode);
+
+        const processNodeId = insertMapNode({
+          mapId: created.map.id,
+          kind: "process",
+          label: "Approve order",
+          data: { position: { x: 10, y: 20 } },
+        });
+        const transitionEdgeId = insertMapEdge({
+          mapId: created.map.id,
+          kind: "transition",
+          label: "Approve",
+          sourceNodeId: startNode.id,
+          targetNodeId: processNodeId,
+          data: {},
+        });
+
+        const detail = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+
+        const processNode = detail.nodes.find(
+          (node) => node.id === processNodeId
+        );
+        assert.isDefined(processNode);
+        assert.deepStrictEqual(processNode.data, {
+          position: { x: 10, y: 20 },
+        });
+
+        const transitionEdge = detail.edges.find(
+          (edge) => edge.id === transitionEdgeId
+        );
+        assert.isDefined(transitionEdge);
+        assert.strictEqual(transitionEdge.kind, "transition");
+        assert.strictEqual(transitionEdge.label, "Approve");
+        assert.strictEqual(transitionEdge.sourceNodeId, startNode.id);
+        assert.strictEqual(transitionEdge.targetNodeId, processNodeId);
+        assert.deepStrictEqual(transitionEdge.data, {});
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Get ER map with entity attributes and relationship cardinalities → returns the attributes and cardinalities",
+    () =>
+      Effect.gen(function* getErMapWithDiagramData() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Shop relations", mapType: "er" },
+        });
+        const customerData = {
+          position: { x: 0, y: 0 },
+          attributes: [{ name: "id", type: "integer" }, { name: "email" }],
+        };
+        const orderData = {
+          position: { x: 420, y: 0 },
+          attributes: [{ name: "total", type: "money" }],
+        };
+        const customerNodeId = insertMapNode({
+          mapId: created.map.id,
+          kind: "entity",
+          label: "Customer",
+          data: customerData,
+        });
+        const orderNodeId = insertMapNode({
+          mapId: created.map.id,
+          kind: "entity",
+          label: "Order",
+          data: orderData,
+        });
+        const relationshipEdgeId = insertMapEdge({
+          mapId: created.map.id,
+          kind: "relationship",
+          label: "places",
+          sourceNodeId: customerNodeId,
+          targetNodeId: orderNodeId,
+          data: { sourceCardinality: "one", targetCardinality: "many" },
+        });
+
+        const detail = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+
+        const customerNode = detail.nodes.find(
+          (node) => node.id === customerNodeId
+        );
+        assert.isDefined(customerNode);
+        assert.deepStrictEqual(customerNode.data, customerData);
+
+        const orderNode = detail.nodes.find((node) => node.id === orderNodeId);
+        assert.isDefined(orderNode);
+        assert.deepStrictEqual(orderNode.data, orderData);
+
+        const relationshipEdge = detail.edges.find(
+          (edge) => edge.id === relationshipEdgeId
+        );
+        assert.isDefined(relationshipEdge);
+        assert.strictEqual(relationshipEdge.kind, "relationship");
+        assert.strictEqual(relationshipEdge.label, "places");
+        assert.deepStrictEqual(relationshipEdge.data, {
+          sourceCardinality: "one",
+          targetCardinality: "many",
+        });
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live("Get map with invalid known node data → returns HTTP 500", () =>
+    Effect.gen(function* getMapWithInvalidNodeData() {
+      const client = yield* HttpApiClient.make(Api);
+      const created = yield* client.maps.createMap({
+        payload: { title: "Invalid entity data", mapType: "er" },
+      });
+      insertMapNode({
+        mapId: created.map.id,
+        kind: "entity",
+        label: "Broken entity",
+        data: { attributes: [{ name: "" }] },
+      });
+
+      const response = yield* HttpClient.execute(
+        HttpClientRequest.get(`/api/maps/${created.map.id}`)
+      );
+
+      assert.strictEqual(response.status, 500);
+      const listResponse = yield* HttpClient.get("/api/maps");
+      assert.strictEqual(listResponse.status, 200);
+    }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live("Get map with invalid known edge data → returns HTTP 500", () =>
+    Effect.gen(function* getMapWithInvalidEdgeData() {
+      const client = yield* HttpApiClient.make(Api);
+      const created = yield* client.maps.createMap({
+        payload: { title: "Invalid relationship data", mapType: "er" },
+      });
+      const sourceNodeId = insertMapNode({
+        mapId: created.map.id,
+        kind: "entity",
+        label: "Source entity",
+        data: {},
+      });
+      const targetNodeId = insertMapNode({
+        mapId: created.map.id,
+        kind: "entity",
+        label: "Target entity",
+        data: {},
+      });
+      insertMapEdge({
+        mapId: created.map.id,
+        kind: "relationship",
+        label: "invalid",
+        sourceNodeId,
+        targetNodeId,
+        data: { sourceCardinality: "zero", targetCardinality: "many" },
+      });
+
+      const response = yield* HttpClient.execute(
+        HttpClientRequest.get(`/api/maps/${created.map.id}`)
+      );
+
+      assert.strictEqual(response.status, 500);
+    }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Get map with unknown node and edge kinds → returns the nodes and edges unchanged",
+    () =>
+      Effect.gen(function* getMapWithUnknownKinds() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Unknown kinds map", mapType: "freeform" },
+        });
+        const [seedNode] = created.nodes;
+        assert.isDefined(seedNode);
+
+        const unknownNodeData = {
+          position: { x: 20, y: 30 },
+          customField: "kept",
+        };
+        const unknownNodeId = insertMapNode({
+          mapId: created.map.id,
+          kind: "customNode",
+          label: "Custom node",
+          data: unknownNodeData,
+        });
+        const unknownEdgeData = { customFlag: true };
+        const unknownEdgeId = insertMapEdge({
+          mapId: created.map.id,
+          kind: "customEdge",
+          label: "Custom link",
+          sourceNodeId: unknownNodeId,
+          targetNodeId: seedNode.id,
+          data: unknownEdgeData,
+        });
+
+        const detail = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+
+        const unknownNode = detail.nodes.find(
+          (node) => node.id === unknownNodeId
+        );
+        assert.isDefined(unknownNode);
+        assert.strictEqual(unknownNode.kind, "customNode");
+        assert.deepStrictEqual(unknownNode.data, unknownNodeData);
+
+        const unknownEdge = detail.edges.find(
+          (edge) => edge.id === unknownEdgeId
+        );
+        assert.isDefined(unknownEdge);
+        assert.strictEqual(unknownEdge.kind, "customEdge");
+        assert.strictEqual(unknownEdge.label, "Custom link");
+        assert.deepStrictEqual(unknownEdge.data, unknownEdgeData);
       }).pipe(Effect.provide(TestServerLayer))
   );
 });

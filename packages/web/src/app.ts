@@ -4,9 +4,9 @@ import { Command, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 
 import { BrandMark, Icon } from "./design-system/icons.ts";
-import { CreateMapPage } from "./domains/maps/CreateMapPage.ts";
-import { MapDetailPage } from "./domains/maps/MapDetailPage.ts";
-import { MapListPage } from "./domains/maps/MapListPage.ts";
+import { CreateMapPage } from "./domains/maps/create-map-page.ts";
+import { MapDetailPage } from "./domains/maps/map-detail-page.ts";
+import { MapListPage } from "./domains/maps/map-list-page.ts";
 import { AppRoute } from "./routes.ts";
 
 const AppNavigation = Router.navigable(AppRoute);
@@ -46,8 +46,9 @@ export const App = Html.component({
     HtmlHead.lang("en"),
     HtmlHead.htmlData("data-theme", model.theme),
   ],
-  view: (h, model) =>
-    h.div(
+  view: (h, model) => {
+    const isMapRoute = model.route._tag === "Map";
+    return h.div.class("app-shell", isMapRoute && "map-shell").children(
       h.header.class("app-header").children(
         h.div.class("page").children(
           h.a
@@ -96,8 +97,8 @@ export const App = Html.component({
           )
         )
       ),
-      h.main.class("app-main").children(
-        h.div.class("page").children(
+      h.main.class("app-main", isMapRoute && "map-main").children(
+        h.div.class("page", isMapRoute && "map-page").children(
           AppRoute.match(model.route, {
             Index: () =>
               MapListPage(h, { key: AppRoute.printPath(model.route) }),
@@ -130,5 +131,6 @@ export const App = Html.component({
           })
         )
       )
-    ),
+    );
+  },
 });

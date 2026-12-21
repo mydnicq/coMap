@@ -1,11 +1,23 @@
 import { Schema } from "effect";
 
+import {
+  DiagramEdgeData,
+  DiagramNodeData,
+  EntityNodeData,
+  EntityRelationshipData,
+} from "./diagram.ts";
 import type { MapSchemaVersion, MapType } from "./schemas.ts";
 
 /** Current schema version written to newly created maps. */
 export const CURRENT_MAP_SCHEMA_VERSION: MapSchemaVersion = 1;
 
-/** Versioned preset that defines a map type display copy and seed node. */
+/** Preset schema for one approved diagram node or edge kind. */
+export interface DiagramKindPreset {
+  readonly kind: string;
+  readonly dataSchema: Schema.ConstraintDecoder<unknown>;
+}
+
+/** Versioned preset that defines a map type display copy, seed node, and approved diagram kinds. */
 export interface MapTypePreset {
   readonly mapType: MapType;
   readonly schemaVersion: MapSchemaVersion;
@@ -15,6 +27,8 @@ export interface MapTypePreset {
     readonly kind: string;
     readonly dataSchema: Schema.ConstraintDecoder<unknown>;
   } | null;
+  readonly nodeKinds: readonly DiagramKindPreset[];
+  readonly edgeKinds: readonly DiagramKindPreset[];
 }
 
 const mapTypePresets: readonly MapTypePreset[] = [
@@ -27,6 +41,8 @@ const mapTypePresets: readonly MapTypePreset[] = [
       kind: "node",
       dataSchema: Schema.Struct({}),
     },
+    nodeKinds: [{ kind: "node", dataSchema: DiagramNodeData }],
+    edgeKinds: [{ kind: "link", dataSchema: DiagramEdgeData }],
   },
   {
     mapType: "sequence",
@@ -34,6 +50,8 @@ const mapTypePresets: readonly MapTypePreset[] = [
     displayName: "Sequence diagram",
     description: "Lifelines and time-ordered messages.",
     seedNode: null,
+    nodeKinds: [{ kind: "participant", dataSchema: DiagramNodeData }],
+    edgeKinds: [{ kind: "message", dataSchema: DiagramEdgeData }],
   },
   {
     mapType: "er",
@@ -41,6 +59,8 @@ const mapTypePresets: readonly MapTypePreset[] = [
     displayName: "Entity relationship diagram",
     description: "Entities with attributes and relationships with cardinality.",
     seedNode: null,
+    nodeKinds: [{ kind: "entity", dataSchema: EntityNodeData }],
+    edgeKinds: [{ kind: "relationship", dataSchema: EntityRelationshipData }],
   },
   {
     mapType: "flow",
@@ -51,6 +71,13 @@ const mapTypePresets: readonly MapTypePreset[] = [
       kind: "start",
       dataSchema: Schema.Struct({}),
     },
+    nodeKinds: [
+      { kind: "start", dataSchema: DiagramNodeData },
+      { kind: "end", dataSchema: DiagramNodeData },
+      { kind: "process", dataSchema: DiagramNodeData },
+      { kind: "decision", dataSchema: DiagramNodeData },
+    ],
+    edgeKinds: [{ kind: "transition", dataSchema: DiagramEdgeData }],
   },
 ];
 
@@ -63,6 +90,20 @@ export const findMapTypePreset = (
     (preset) =>
       preset.mapType === mapType && preset.schemaVersion === schemaVersion
   );
+
+/** Finds the approved node kind schema in a preset; undefined for unknown node kinds. */
+export const findNodeKindPreset = (
+  preset: MapTypePreset,
+  kind: string
+): DiagramKindPreset | undefined =>
+  preset.nodeKinds.find((nodeKind) => nodeKind.kind === kind);
+
+/** Finds the approved edge kind schema in a preset; undefined for unknown edge kinds. */
+export const findEdgeKindPreset = (
+  preset: MapTypePreset,
+  kind: string
+): DiagramKindPreset | undefined =>
+  preset.edgeKinds.find((edgeKind) => edgeKind.kind === kind);
 
 /** Finds the current preset for one map type. */
 export const currentMapTypePreset = (
