@@ -1,4 +1,5 @@
 import { MapId } from "@comap/shared";
+import type { MapDetail } from "@comap/shared";
 import { Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Head } from "effect/ui";
@@ -6,6 +7,7 @@ import { Html } from "effect/ui/html";
 
 import { ApiClient } from "../../api/client.ts";
 import { Icon } from "../../design-system/icons.ts";
+import { EditMap } from "./commands.ts";
 import { DiagramCanvas } from "./components/diagram-canvas.ts";
 import { MapTypeIcon } from "./components/map-type-icon.ts";
 import { GetMap } from "./queries.ts";
@@ -28,11 +30,27 @@ export const MapDetailPage = Html.component({
     update: ($) => $.model,
     head: ({ queries }) => [
       Head.title(
-        AsyncResult.isSuccess(queries.map) ? queries.map.value.map.title : "Map"
+        Option.match(AsyncResult.value(queries.map), {
+          onNone: () => "Map",
+          onSome: (detail) => detail.map.title,
+        })
       ),
     ],
-    view: (h) =>
-      AsyncResult.match(h.queries.map, {
+    view: (h) => {
+      const renderMapDetail = (detail: MapDetail) =>
+        h.section.class("map-detail").children(
+          h.header
+            .class("map-bar")
+            .children(
+              MapTypeIcon(h, detail.map.mapType, { focusable: true }),
+              h.h1(detail.map.title)
+            ),
+          DiagramCanvas(h, {
+            key: detail.map.id,
+            props: { detail },
+          })
+        );
+      return AsyncResult.match(h.queries.map, {
         onInitial: () =>
           h.div
             .class("map-detail-message")
@@ -41,6 +59,9 @@ export const MapDetailPage = Html.component({
           const error = AsyncResult.error(failure);
           const notFound =
             Option.isSome(error) && error.value._tag === "MapNotFound";
+          if (!notFound && Option.isSome(failure.previousSuccess)) {
+            return renderMapDetail(failure.previousSuccess.value.value);
+          }
           return h.div
             .class("map-detail-message")
             .children(
@@ -56,19 +77,14 @@ export const MapDetailPage = Html.component({
                     )
             );
         },
-        onSuccess: ({ value: detail }) =>
-          h.section.class("map-detail").children(
-            h.header
-              .class("map-bar")
-              .children(
-                MapTypeIcon(h, detail.map.mapType, { focusable: true }),
-                h.h1(detail.map.title)
-              ),
-            DiagramCanvas(h, {
-              key: detail.map.id,
-              props: { detail },
-            })
-          ),
-      }),
+        onSuccess: ({ value: detail }) => renderMapDetail(detail),
+      });
+    },
   })
-  .pipe(Component.provide(GetMap.layer.pipe(Layer.provide(ApiClient.layer))));
+  .pipe(
+    Component.provide(
+      Layer.mergeAll(GetMap.layer, EditMap.layer).pipe(
+        Layer.provide(ApiClient.layer)
+      )
+    )
+  );

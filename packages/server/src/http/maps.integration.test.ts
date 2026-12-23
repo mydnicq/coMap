@@ -1,6 +1,11 @@
 import { Database } from "bun:sqlite";
 
 import { Api, MapEdgeId, MapId, MapNodeId } from "@comap/shared";
+import type {
+  MapEdgeInput,
+  MapEditOperation,
+  MapNodeInput,
+} from "@comap/shared";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -117,6 +122,49 @@ const executeRawMapPost = (payload: unknown) =>
       HttpClientRequest.bodyJsonUnsafe(payload)
     )
   );
+
+const executeRawMapPatch = (mapId: MapId, payload: unknown) =>
+  HttpClient.execute(
+    HttpClientRequest.patch(`/api/maps/${mapId}`).pipe(
+      HttpClientRequest.bodyJsonUnsafe(payload)
+    )
+  );
+
+const expectMapEditInvalid = (
+  mapId: MapId,
+  operations: readonly MapEditOperation[]
+) =>
+  Effect.gen(function* checkInvalidMapEdit() {
+    const client = yield* HttpApiClient.make(Api);
+    const error = yield* client.maps
+      .editMap({ params: { id: mapId }, payload: { operations } })
+      .pipe(Effect.flip);
+    assert.strictEqual(error._tag, "MapEditInvalid");
+    const response = yield* executeRawMapPatch(mapId, { operations });
+    assert.strictEqual(response.status, 400);
+  });
+
+const makeProcessNodeInput = (id: MapNodeId, label: string): MapNodeInput => ({
+  id,
+  kind: "process",
+  label,
+  data: { position: { x: 0, y: 0 } },
+  ordinal: null,
+});
+
+const makeTransitionEdgeInput = (
+  id: MapEdgeId,
+  sourceNodeId: MapNodeId,
+  targetNodeId: MapNodeId
+): MapEdgeInput => ({
+  id,
+  kind: "transition",
+  label: null,
+  sourceNodeId,
+  targetNodeId,
+  data: {},
+  ordinal: null,
+});
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -620,6 +668,777 @@ describe("Maps HTTP integration", () => {
         assert.strictEqual(unknownEdge.kind, "customEdge");
         assert.strictEqual(unknownEdge.label, "Custom link");
         assert.deepStrictEqual(unknownEdge.data, unknownEdgeData);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit freeform map → adds, updates, and deletes nodes and edges with diagram data intact",
+    () =>
+      Effect.gen(function* editFreeformMap() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Editable freeform", mapType: "freeform" },
+        });
+        const firstNodeId = MapNodeId.make(crypto.randomUUID());
+        const secondNodeId = MapNodeId.make(crypto.randomUUID());
+        const edgeId = MapEdgeId.make(crypto.randomUUID());
+        const firstNodeCreatedAt = "2024-01-02T03:04:05.000Z";
+        const firstNodeInput: MapNodeInput = {
+          id: firstNodeId,
+          kind: "node",
+          label: "First node",
+          data: {
+            position: { x: 40, y: 80 },
+            size: { width: 180, height: 72 },
+          },
+          ordinal: 1,
+          createdAt: firstNodeCreatedAt,
+        };
+        const secondNodeInput: MapNodeInput = {
+          id: secondNodeId,
+          kind: "node",
+          label: "Second node",
+          data: {
+            position: { x: 320, y: 140 },
+            size: { width: 160, height: 64 },
+          },
+          ordinal: 2,
+        };
+        const edgeInput: MapEdgeInput = {
+          id: edgeId,
+          kind: "link",
+          label: "Connects",
+          sourceNodeId: firstNodeId,
+          targetNodeId: secondNodeId,
+          data: { route: "straight" },
+          ordinal: null,
+        };
+
+        yield* Effect.sleep("5 millis");
+        const added = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              { _tag: "UpsertMapNode", node: firstNodeInput },
+              { _tag: "UpsertMapNode", node: secondNodeInput },
+              { _tag: "UpsertMapEdge", edge: edgeInput },
+            ],
+          },
+        });
+
+        assert.notStrictEqual(added.map.updatedAt, created.map.updatedAt);
+        const addedFirstNode = added.nodes.find(
+          (node) => node.id === firstNodeId
+        );
+        assert.isDefined(addedFirstNode);
+        assert.strictEqual(addedFirstNode.label, "First node");
+        assert.strictEqual(addedFirstNode.ordinal, 1);
+        assert.strictEqual(addedFirstNode.createdAt, firstNodeCreatedAt);
+        assert.strictEqual(addedFirstNode.updatedAt, added.map.updatedAt);
+        assert.deepStrictEqual(addedFirstNode.data, firstNodeInput.data);
+
+        const addedSecondNode = added.nodes.find(
+          (node) => node.id === secondNodeId
+        );
+        assert.isDefined(addedSecondNode);
+        assert.strictEqual(addedSecondNode.createdAt, added.map.updatedAt);
+        assert.strictEqual(addedSecondNode.updatedAt, added.map.updatedAt);
+        assert.deepStrictEqual(addedSecondNode.data, secondNodeInput.data);
+
+        const addedEdge = added.edges.find((edge) => edge.id === edgeId);
+        assert.isDefined(addedEdge);
+        assert.strictEqual(addedEdge.label, "Connects");
+        assert.strictEqual(addedEdge.sourceNodeId, firstNodeId);
+        assert.strictEqual(addedEdge.targetNodeId, secondNodeId);
+        assert.strictEqual(addedEdge.createdAt, added.map.updatedAt);
+        assert.strictEqual(addedEdge.updatedAt, added.map.updatedAt);
+        assert.deepStrictEqual(addedEdge.data, edgeInput.data);
+
+        const updatedFirstNodeData = {
+          position: { x: 200, y: 300 },
+          size: { width: 220, height: 90 },
+        };
+        yield* Effect.sleep("5 millis");
+        const updated = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  ...firstNodeInput,
+                  label: "Renamed first node",
+                  data: updatedFirstNodeData,
+                  ordinal: 4,
+                  createdAt: "2030-01-01T00:00:00.000Z",
+                },
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: { ...edgeInput, label: "Still connects", ordinal: 3 },
+              },
+            ],
+          },
+        });
+
+        assert.notStrictEqual(updated.map.updatedAt, added.map.updatedAt);
+        const updatedFirstNode = updated.nodes.find(
+          (node) => node.id === firstNodeId
+        );
+        assert.isDefined(updatedFirstNode);
+        assert.strictEqual(updatedFirstNode.label, "Renamed first node");
+        assert.strictEqual(updatedFirstNode.ordinal, 4);
+        assert.strictEqual(updatedFirstNode.createdAt, firstNodeCreatedAt);
+        assert.strictEqual(updatedFirstNode.updatedAt, updated.map.updatedAt);
+        assert.deepStrictEqual(updatedFirstNode.data, updatedFirstNodeData);
+
+        const updatedEdge = updated.edges.find((edge) => edge.id === edgeId);
+        assert.isDefined(updatedEdge);
+        assert.strictEqual(updatedEdge.label, "Still connects");
+        assert.strictEqual(updatedEdge.ordinal, 3);
+        assert.strictEqual(updatedEdge.createdAt, addedEdge.createdAt);
+        assert.strictEqual(updatedEdge.updatedAt, updated.map.updatedAt);
+
+        const missingNodeId = MapNodeId.make(crypto.randomUUID());
+        const deleted = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              { _tag: "DeleteMapEdge", edgeId },
+              { _tag: "DeleteMapEdge", edgeId },
+              { _tag: "DeleteMapNode", nodeId: firstNodeId },
+              { _tag: "DeleteMapNode", nodeId: missingNodeId },
+            ],
+          },
+        });
+
+        assert.isUndefined(deleted.edges.find((edge) => edge.id === edgeId));
+        assert.isUndefined(
+          deleted.nodes.find((node) => node.id === firstNodeId)
+        );
+        const remainingSecondNode = deleted.nodes.find(
+          (node) => node.id === secondNodeId
+        );
+        assert.isDefined(remainingSecondNode);
+        assert.deepStrictEqual(remainingSecondNode.data, secondNodeInput.data);
+
+        const reloaded = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.deepStrictEqual(reloaded, deleted);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map node delete → cascades connected edges and returns the updated MapDetail",
+    () =>
+      Effect.gen(function* deleteNodeCascadesEdges() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Cascade flow", mapType: "flow" },
+        });
+        const [startNode] = created.nodes;
+        assert.isDefined(startNode);
+        const firstProcessId = MapNodeId.make(crypto.randomUUID());
+        const secondProcessId = MapNodeId.make(crypto.randomUUID());
+        const thirdProcessId = MapNodeId.make(crypto.randomUUID());
+        const startToFirstEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const firstToSecondEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const secondToThirdEdgeId = MapEdgeId.make(crypto.randomUUID());
+
+        yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: makeProcessNodeInput(firstProcessId, "First"),
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: makeProcessNodeInput(secondProcessId, "Second"),
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: makeProcessNodeInput(thirdProcessId, "Third"),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeTransitionEdgeInput(
+                  startToFirstEdgeId,
+                  startNode.id,
+                  firstProcessId
+                ),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeTransitionEdgeInput(
+                  firstToSecondEdgeId,
+                  firstProcessId,
+                  secondProcessId
+                ),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeTransitionEdgeInput(
+                  secondToThirdEdgeId,
+                  secondProcessId,
+                  thirdProcessId
+                ),
+              },
+            ],
+          },
+        });
+
+        const deleted = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [{ _tag: "DeleteMapNode", nodeId: firstProcessId }],
+          },
+        });
+
+        assert.deepStrictEqual(
+          deleted.nodes.map((node) => node.id).toSorted(),
+          [startNode.id, secondProcessId, thirdProcessId].toSorted()
+        );
+        assert.deepStrictEqual(
+          deleted.edges.map((edge) => edge.id),
+          [secondToThirdEdgeId]
+        );
+        const reloaded = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.deepStrictEqual(reloaded, deleted);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map batch failure → rolls back valid operations and returns MapEditInvalid with HTTP 400",
+    () =>
+      Effect.gen(function* editMapBatchRollback() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Rollback batch map", mapType: "freeform" },
+        });
+        const validNodeId = MapNodeId.make(crypto.randomUUID());
+        const operations: readonly MapEditOperation[] = [
+          {
+            _tag: "UpsertMapNode",
+            node: {
+              id: validNodeId,
+              kind: "node",
+              label: "Valid node before failure",
+              data: {},
+              ordinal: null,
+            },
+          },
+          {
+            _tag: "UpsertMapNode",
+            node: {
+              id: MapNodeId.make(crypto.randomUUID()),
+              kind: "bogusNodeKind",
+              label: "Invalid node",
+              data: {},
+              ordinal: null,
+            },
+          },
+        ];
+
+        const error = yield* client.maps
+          .editMap({
+            params: { id: created.map.id },
+            payload: { operations },
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(error._tag, "MapEditInvalid");
+
+        const response = yield* executeRawMapPatch(created.map.id, {
+          operations,
+        });
+        assert.strictEqual(response.status, 400);
+
+        const after = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.deepStrictEqual(after, created);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map invalid kinds, data, or missing endpoint → returns MapEditInvalid with HTTP 400",
+    () =>
+      Effect.gen(function* editMapValidationErrors() {
+        const client = yield* HttpApiClient.make(Api);
+        const freeform = yield* client.maps.createMap({
+          payload: { title: "Invalid edit map", mapType: "freeform" },
+        });
+        const [freeformSeed] = freeform.nodes;
+        assert.isDefined(freeformSeed);
+        const freeformNodeId = MapNodeId.make(crypto.randomUUID());
+        const freeformEdgeId = MapEdgeId.make(crypto.randomUUID());
+
+        yield* expectMapEditInvalid(freeform.map.id, [
+          {
+            _tag: "UpsertMapNode",
+            node: {
+              id: freeformNodeId,
+              kind: "unknownKind",
+              label: "Bad kind",
+              data: {},
+              ordinal: null,
+            },
+          },
+        ]);
+        yield* expectMapEditInvalid(freeform.map.id, [
+          {
+            _tag: "UpsertMapNode",
+            node: {
+              id: freeformNodeId,
+              kind: "node",
+              label: "Bad size",
+              data: { size: { width: 0, height: 40 } },
+              ordinal: null,
+            },
+          },
+        ]);
+        yield* expectMapEditInvalid(freeform.map.id, [
+          {
+            _tag: "UpsertMapEdge",
+            edge: {
+              id: freeformEdgeId,
+              kind: "unknownEdgeKind",
+              label: null,
+              sourceNodeId: freeformSeed.id,
+              targetNodeId: freeformSeed.id,
+              data: {},
+              ordinal: null,
+            },
+          },
+        ]);
+        yield* expectMapEditInvalid(freeform.map.id, [
+          {
+            _tag: "UpsertMapEdge",
+            edge: {
+              id: freeformEdgeId,
+              kind: "link",
+              label: null,
+              sourceNodeId: freeformSeed.id,
+              targetNodeId: MapNodeId.make(crypto.randomUUID()),
+              data: {},
+              ordinal: null,
+            },
+          },
+        ]);
+
+        const er = yield* client.maps.createMap({
+          payload: { title: "Invalid ER edit map", mapType: "er" },
+        });
+        const sourceEntityId = MapNodeId.make(crypto.randomUUID());
+        const targetEntityId = MapNodeId.make(crypto.randomUUID());
+        yield* client.maps.editMap({
+          params: { id: er.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: sourceEntityId,
+                  kind: "entity",
+                  label: "Source",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: targetEntityId,
+                  kind: "entity",
+                  label: "Target",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+            ],
+          },
+        });
+        yield* expectMapEditInvalid(er.map.id, [
+          {
+            _tag: "UpsertMapNode",
+            node: {
+              id: MapNodeId.make(crypto.randomUUID()),
+              kind: "entity",
+              label: "Invalid entity",
+              data: { attributes: [{ name: "" }] },
+              ordinal: null,
+            },
+          },
+        ]);
+        yield* expectMapEditInvalid(er.map.id, [
+          {
+            _tag: "UpsertMapEdge",
+            edge: {
+              id: MapEdgeId.make(crypto.randomUUID()),
+              kind: "relationship",
+              label: "invalid",
+              sourceNodeId: sourceEntityId,
+              targetNodeId: targetEntityId,
+              data: { sourceCardinality: "zero", targetCardinality: "many" },
+              ordinal: null,
+            },
+          },
+        ]);
+
+        const erAfter = yield* client.maps.getMap({
+          params: { id: er.map.id },
+        });
+        assert.strictEqual(erAfter.nodes.length, 2);
+        assert.strictEqual(erAfter.edges.length, 0);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map owned by another user or unknown map → returns MapNotFound with HTTP 404",
+    () =>
+      Effect.gen(function* editMapNotFound() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Other owner edit map", mapType: "freeform" },
+        });
+        updateMapOwnerId(
+          testDatabase.databasePath,
+          created.map.id,
+          "another-user"
+        );
+
+        const otherOwnerError = yield* client.maps
+          .editMap({
+            params: { id: created.map.id },
+            payload: { operations: [] },
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(otherOwnerError._tag, "MapNotFound");
+        const otherOwnerResponse = yield* executeRawMapPatch(created.map.id, {
+          operations: [],
+        });
+        assert.strictEqual(otherOwnerResponse.status, 404);
+
+        const unknownMapId = MapId.make(crypto.randomUUID());
+        const unknownError = yield* client.maps
+          .editMap({
+            params: { id: unknownMapId },
+            payload: { operations: [] },
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(unknownError._tag, "MapNotFound");
+        const unknownResponse = yield* executeRawMapPatch(unknownMapId, {
+          operations: [],
+        });
+        assert.strictEqual(unknownResponse.status, 404);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map → changes map updatedAt and preserves createdAt on existing node updates",
+    () =>
+      Effect.gen(function* editMapTimestamps() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Timestamp edit map", mapType: "freeform" },
+        });
+        const [seedNode] = created.nodes;
+        assert.isDefined(seedNode);
+        yield* Effect.sleep("5 millis");
+        const edited = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: seedNode.id,
+                  kind: "node",
+                  label: "Updated seed",
+                  data: {
+                    position: { x: 5, y: 6 },
+                    size: { width: 120, height: 48 },
+                  },
+                  ordinal: null,
+                  createdAt: "2030-01-01T00:00:00.000Z",
+                },
+              },
+            ],
+          },
+        });
+
+        assert.notStrictEqual(edited.map.updatedAt, created.map.updatedAt);
+        assert.strictEqual(edited.map.createdAt, created.map.createdAt);
+        const updatedNode = edited.nodes.find(
+          (node) => node.id === seedNode.id
+        );
+        assert.isDefined(updatedNode);
+        assert.strictEqual(updatedNode.createdAt, seedNode.createdAt);
+        assert.strictEqual(updatedNode.updatedAt, edited.map.updatedAt);
+        assert.deepStrictEqual(updatedNode.data, {
+          position: { x: 5, y: 6 },
+          size: { width: 120, height: 48 },
+        });
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map across all four map types → accepts approved node and edge kinds",
+    () =>
+      Effect.gen(function* editAllMapTypes() {
+        const client = yield* HttpApiClient.make(Api);
+
+        const freeform = yield* client.maps.createMap({
+          payload: { title: "Editable freeform kinds", mapType: "freeform" },
+        });
+        const [freeformSeed] = freeform.nodes;
+        assert.isDefined(freeformSeed);
+        const freeformNodeId = MapNodeId.make(crypto.randomUUID());
+        const freeformEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const freeformEdited = yield* client.maps.editMap({
+          params: { id: freeform.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: freeformNodeId,
+                  kind: "node",
+                  label: "Node",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: {
+                  id: freeformEdgeId,
+                  kind: "link",
+                  label: "Link",
+                  sourceNodeId: freeformSeed.id,
+                  targetNodeId: freeformNodeId,
+                  data: {},
+                  ordinal: null,
+                },
+              },
+            ],
+          },
+        });
+        assert.isTrue(
+          freeformEdited.nodes.some((node) => node.kind === "node")
+        );
+        assert.isTrue(
+          freeformEdited.edges.some((edge) => edge.kind === "link")
+        );
+
+        const sequence = yield* client.maps.createMap({
+          payload: { title: "Editable sequence kinds", mapType: "sequence" },
+        });
+        const participantOneId = MapNodeId.make(crypto.randomUUID());
+        const participantTwoId = MapNodeId.make(crypto.randomUUID());
+        const messageEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const sequenceEdited = yield* client.maps.editMap({
+          params: { id: sequence.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: participantOneId,
+                  kind: "participant",
+                  label: "Client",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: participantTwoId,
+                  kind: "participant",
+                  label: "Server",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: {
+                  id: messageEdgeId,
+                  kind: "message",
+                  label: "request",
+                  sourceNodeId: participantOneId,
+                  targetNodeId: participantTwoId,
+                  data: {},
+                  ordinal: null,
+                },
+              },
+            ],
+          },
+        });
+        assert.deepStrictEqual(
+          sequenceEdited.nodes.map((node) => node.kind).toSorted(),
+          ["participant", "participant"]
+        );
+        assert.strictEqual(sequenceEdited.edges[0]?.kind, "message");
+
+        const er = yield* client.maps.createMap({
+          payload: { title: "Editable er kinds", mapType: "er" },
+        });
+        const entityOneId = MapNodeId.make(crypto.randomUUID());
+        const entityTwoId = MapNodeId.make(crypto.randomUUID());
+        const relationshipEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const erEdited = yield* client.maps.editMap({
+          params: { id: er.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: entityOneId,
+                  kind: "entity",
+                  label: "Customer",
+                  data: {
+                    position: { x: 0, y: 0 },
+                    size: { width: 220, height: 120 },
+                    attributes: [{ name: "id", type: "integer" }],
+                  },
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: entityTwoId,
+                  kind: "entity",
+                  label: "Order",
+                  data: { attributes: [{ name: "total" }] },
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: {
+                  id: relationshipEdgeId,
+                  kind: "relationship",
+                  label: "places",
+                  sourceNodeId: entityOneId,
+                  targetNodeId: entityTwoId,
+                  data: {
+                    sourceCardinality: "one",
+                    targetCardinality: "many",
+                  },
+                  ordinal: null,
+                },
+              },
+            ],
+          },
+        });
+        assert.deepStrictEqual(
+          erEdited.nodes.map((node) => node.kind).toSorted(),
+          ["entity", "entity"]
+        );
+        const erRelationship = erEdited.edges.find(
+          (edge) => edge.id === relationshipEdgeId
+        );
+        assert.isDefined(erRelationship);
+        assert.deepStrictEqual(erRelationship.data, {
+          sourceCardinality: "one",
+          targetCardinality: "many",
+        });
+        const customerNode = erEdited.nodes.find(
+          (node) => node.id === entityOneId
+        );
+        assert.isDefined(customerNode);
+        assert.deepStrictEqual(customerNode.data, {
+          position: { x: 0, y: 0 },
+          size: { width: 220, height: 120 },
+          attributes: [{ name: "id", type: "integer" }],
+        });
+
+        const flow = yield* client.maps.createMap({
+          payload: { title: "Editable flow kinds", mapType: "flow" },
+        });
+        const [startNode] = flow.nodes;
+        assert.isDefined(startNode);
+        const processNodeId = MapNodeId.make(crypto.randomUUID());
+        const decisionNodeId = MapNodeId.make(crypto.randomUUID());
+        const endNodeId = MapNodeId.make(crypto.randomUUID());
+        const transitionOneId = MapEdgeId.make(crypto.randomUUID());
+        const transitionTwoId = MapEdgeId.make(crypto.randomUUID());
+        const flowEdited = yield* client.maps.editMap({
+          params: { id: flow.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: processNodeId,
+                  kind: "process",
+                  label: "Process",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: decisionNodeId,
+                  kind: "decision",
+                  label: "Decision",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: {
+                  id: endNodeId,
+                  kind: "end",
+                  label: "End",
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: {
+                  id: transitionOneId,
+                  kind: "transition",
+                  label: null,
+                  sourceNodeId: startNode.id,
+                  targetNodeId: processNodeId,
+                  data: {},
+                  ordinal: null,
+                },
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: {
+                  id: transitionTwoId,
+                  kind: "transition",
+                  label: "yes",
+                  sourceNodeId: processNodeId,
+                  targetNodeId: decisionNodeId,
+                  data: {},
+                  ordinal: null,
+                },
+              },
+            ],
+          },
+        });
+        assert.deepStrictEqual(
+          flowEdited.nodes.map((node) => node.kind).toSorted(),
+          ["decision", "end", "process", "start"]
+        );
+        assert.deepStrictEqual(
+          flowEdited.edges.map((edge) => edge.kind),
+          ["transition", "transition"]
+        );
       }).pipe(Effect.provide(TestServerLayer))
   );
 });

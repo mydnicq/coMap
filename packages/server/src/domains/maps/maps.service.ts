@@ -3,6 +3,8 @@ import type {
   AuthUser,
   Map,
   MapDetail,
+  MapEditInvalid,
+  MapEditOperation,
   MapId,
   MapNotFound,
   MapType,
@@ -14,6 +16,7 @@ import type { PersistenceError } from "./errors.ts";
 import type { MapsRepo } from "./repo.ts";
 import { makeMapsRepo } from "./repo.ts";
 import { makeCreateMap } from "./use-cases/create-map.ts";
+import { makeEditMap } from "./use-cases/edit-map.ts";
 import { makeGetMap } from "./use-cases/get-map.ts";
 
 /** Command to create a map for the current user. */
@@ -29,6 +32,13 @@ export interface GetMapServiceCommand {
   readonly mapId: MapId;
 }
 
+/** Command to apply map edit operations to one owned map. */
+export interface EditMapServiceCommand {
+  readonly actor: AuthUser;
+  readonly mapId: MapId;
+  readonly operations: readonly MapEditOperation[];
+}
+
 /** Public capability boundary for the maps domain. */
 export interface Interface {
   readonly createMap: (
@@ -40,6 +50,12 @@ export interface Interface {
   readonly getMap: (
     command: GetMapServiceCommand
   ) => Effect.Effect<MapDetail, MapNotFound | PersistenceError>;
+  readonly editMap: (
+    command: EditMapServiceCommand
+  ) => Effect.Effect<
+    MapDetail,
+    MapNotFound | MapEditInvalid | PersistenceError
+  >;
 }
 
 /** Context service tag for the maps domain. */
@@ -55,13 +71,14 @@ export const layer = Layer.effect(
     const repo: MapsRepo = makeMapsRepo(sql);
     const createMap = makeCreateMap({ sql, repo });
     const getMap = makeGetMap({ repo });
+    const editMap = makeEditMap({ sql, repo });
     const listMaps = Effect.fn("Maps.listMaps")(function* listMaps(
       actor: AuthUser
     ) {
       return yield* repo.listMapsByOwnerId(actor);
     });
 
-    return Service.of({ createMap, listMaps, getMap });
+    return Service.of({ createMap, listMaps, getMap, editMap });
   })
 );
 

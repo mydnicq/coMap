@@ -9,6 +9,14 @@ export const DiagramPosition = Schema.Struct({
 /** Type of a diagram node position in world pixels. */
 export type DiagramPosition = typeof DiagramPosition.Type;
 
+/** Stored size of a diagram node in world pixels with positive finite dimensions. */
+export const DiagramNodeSize = Schema.Struct({
+  width: Schema.Finite.check(Schema.isGreaterThan(0)),
+  height: Schema.Finite.check(Schema.isGreaterThan(0)),
+});
+/** Type of a stored diagram node size in world pixels with positive finite dimensions. */
+export type DiagramNodeSize = typeof DiagramNodeSize.Type;
+
 /** Cardinality of one entity relationship end, one or many. */
 export const DiagramCardinality = Schema.Literals(["one", "many"]);
 /** Type of one entity relationship end cardinality. */
@@ -25,6 +33,7 @@ export type EntityAttribute = typeof EntityAttribute.Type;
 /** Optional stored data for a standard diagram node kind. */
 export const DiagramNodeData = Schema.Struct({
   position: Schema.optional(DiagramPosition),
+  size: Schema.optional(DiagramNodeSize),
 });
 /** Type of optional stored data for a standard diagram node kind. */
 export type DiagramNodeData = typeof DiagramNodeData.Type;
@@ -32,6 +41,7 @@ export type DiagramNodeData = typeof DiagramNodeData.Type;
 /** Optional stored data for an entity diagram node with attribute rows. */
 export const EntityNodeData = Schema.Struct({
   position: Schema.optional(DiagramPosition),
+  size: Schema.optional(DiagramNodeSize),
   attributes: Schema.optional(Schema.Array(EntityAttribute)),
 });
 /** Type of optional stored data for an entity diagram node with attribute rows. */

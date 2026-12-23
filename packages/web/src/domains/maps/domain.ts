@@ -44,10 +44,10 @@ export const mapTypeTone = (mapType: MapType): string => mapTypeTones[mapType];
 const nodeKindIcons: Record<string, IconName> = {
   participant: "sequence",
   entity: "entity",
-  start: "flow",
-  end: "flow",
-  process: "flow",
-  decision: "flow",
+  start: "flowStart",
+  end: "flowEnd",
+  process: "flowProcess",
+  decision: "flowDecision",
 };
 
 /** Returns the design system icon for a map node kind. */

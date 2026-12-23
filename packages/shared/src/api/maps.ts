@@ -1,7 +1,8 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 
-import { MapNotFound } from "../domains/maps/errors.ts";
+import { EditMapInput } from "../domains/maps/authoring.ts";
+import { MapEditInvalid, MapNotFound } from "../domains/maps/errors.ts";
 import {
   CreateMapInput,
   Map,
@@ -24,6 +25,12 @@ export const MapsApiGroup = HttpApiGroup.make("maps")
       params: { id: MapId },
       success: MapDetail,
       error: MapNotFound,
+    }),
+    HttpApiEndpoint.patch("editMap", "/:id", {
+      params: { id: MapId },
+      payload: EditMapInput,
+      success: MapDetail,
+      error: [MapNotFound, MapEditInvalid],
     })
   )
   .middleware(Authorization)

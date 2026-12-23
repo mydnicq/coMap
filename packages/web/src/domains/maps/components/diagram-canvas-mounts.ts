@@ -1,18 +1,37 @@
 import { Effect, Queue, Stream } from "effect";
 import { Mount } from "effect/ui";
 
-/** Reports the diagram canvas width and height on mount and on every resize. */
+/** Canvas rectangle in viewport pixels reported by ObserveDiagramCanvas. */
+export interface DiagramCanvasRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Wheel deltas and modifier keys reported by ListenDiagramWheel. */
+export interface DiagramWheelInput {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+}
+
+/** Reports the diagram canvas rectangle in viewport pixels on mount and on every resize. */
 export const ObserveDiagramCanvas = Mount.makeStream(
   "ObserveDiagramCanvas",
   {},
   (node: HTMLElement) =>
-    Stream.callback<{ width: number; height: number }>((queue) =>
+    Stream.callback<DiagramCanvasRect>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const measure = () => {
+            const rect = node.getBoundingClientRect();
             Queue.offerUnsafe(queue, {
-              width: node.clientWidth,
-              height: node.clientHeight,
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
             });
           };
           const observer = new ResizeObserver(measure);
@@ -28,12 +47,12 @@ export const ObserveDiagramCanvas = Mount.makeStream(
     )
 );
 
-/** Reports diagram wheel deltaY values and prevents the page from scrolling. */
+/** Reports diagram wheel deltas and modifier keys and prevents the page from scrolling. */
 export const ListenDiagramWheel = Mount.makeStream(
   "ListenDiagramWheel",
   {},
   (node: HTMLElement) =>
-    Stream.callback<{ deltaY: number }>((queue) =>
+    Stream.callback<DiagramWheelInput>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const controller = new AbortController();
@@ -41,7 +60,12 @@ export const ListenDiagramWheel = Mount.makeStream(
             "wheel",
             (event) => {
               event.preventDefault();
-              Queue.offerUnsafe(queue, { deltaY: event.deltaY });
+              Queue.offerUnsafe(queue, {
+                deltaX: event.deltaX,
+                deltaY: event.deltaY,
+                ctrl: event.ctrlKey,
+                meta: event.metaKey,
+              });
             },
             { passive: false, signal: controller.signal }
           );

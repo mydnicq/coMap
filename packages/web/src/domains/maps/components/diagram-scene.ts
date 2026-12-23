@@ -46,7 +46,11 @@ export interface DiagramScenePoint {
 /** Label placed near an edge in diagram world pixels. */
 export interface DiagramSceneLabel {
   readonly text: string;
+  /** Label lines split on newline for SVG line rendering. */
+  readonly lines: readonly string[];
+  /** Horizontal center of the label in world pixels. */
   readonly x: number;
+  /** First-line text baseline in world pixels. */
   readonly y: number;
 }
 
@@ -62,13 +66,19 @@ export interface DiagramSceneNode {
   readonly tone: string;
 }
 
-/** One renderable diagram edge with its SVG path and label or cardinality positions in world pixels. */
+/** One renderable diagram edge with its SVG path, anchor points, and label or cardinality positions in world pixels. */
 export interface DiagramSceneEdge {
   readonly edge: MapEdge;
   readonly shape: DiagramEdgeShape;
   readonly path: string;
   readonly markerEnd: boolean;
   readonly label: DiagramSceneLabel | null;
+  /** Resolved source anchor point used by the edge path in world pixels. */
+  readonly sourcePoint: DiagramScenePoint;
+  /** Resolved target anchor point used by the edge path in world pixels. */
+  readonly targetPoint: DiagramScenePoint;
+  /** Label anchor in world pixels, or the edge path midpoint when no label exists. */
+  readonly labelPoint: DiagramScenePoint;
   readonly sourceCardinality: DiagramCardinalityMark | null;
   readonly targetCardinality: DiagramCardinalityMark | null;
   readonly sourceCardinalityPosition: DiagramScenePoint | null;
@@ -183,6 +193,11 @@ const DIAGRAM_FIT_MIN_SCALE = 0.2;
 const CARDINALITY_EDGE_OFFSET = 16;
 const CARDINALITY_SIDE_OFFSET = 8;
 const FLOW_TRANSITION_SEPARATION = 56;
+const DIAGRAM_NODE_LINE_HEIGHT = 24;
+const DIAGRAM_EDGE_LABEL_LINE_HEIGHT = 14;
+const DIAGRAM_EDGE_LABEL_SINGLE_LINE_OFFSET = 8;
+const DECISION_LABEL_CHARACTER_WIDTH = 8;
+const DECISION_LABEL_HORIZONTAL_PADDING = 24;
 
 const clampNumber = (value: number, minimum: number, maximum: number): number =>
   Math.min(maximum, Math.max(minimum, value));
@@ -206,6 +221,24 @@ const parseNodePosition = (data: unknown): DiagramScenePoint | null => {
     return null;
   }
   return { x, y };
+};
+
+const parseNodeSize = (data: unknown): NodeSize | null => {
+  if (!isRecord(data)) {
+    return null;
+  }
+  const { size } = data;
+  if (!isRecord(size)) {
+    return null;
+  }
+  const { width, height } = size;
+  if (!isFiniteNumber(width) || !isFiniteNumber(height)) {
+    return null;
+  }
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  return { width, height };
 };
 
 const parseNodeAttributes = (data: unknown): EntityAttribute[] => {
@@ -327,11 +360,24 @@ const edgeShapeFor = (mapType: MapType, kind: string): DiagramEdgeShape => {
   return "unknown";
 };
 
+const labelLinesFor = (label: string): readonly string[] => label.split("\n");
+
+const longestLabelLineLength = (lines: readonly string[]): number => {
+  let longest = 0;
+  for (const line of lines) {
+    longest = Math.max(longest, line.length);
+  }
+  return longest;
+};
+
+const extraLabelLineHeight = (lineCount: number): number =>
+  Math.max(0, lineCount - 1) * DIAGRAM_NODE_LINE_HEIGHT;
+
 const entityWidth = (
-  label: string,
+  labelLines: readonly string[],
   attributes: readonly EntityAttribute[]
 ): number => {
-  let widest = label.length * 8 + 60;
+  let widest = longestLabelLineLength(labelLines) * 8 + 60;
   for (const attribute of attributes) {
     const nameWidth = attribute.name.length * 7;
     const typeWidth =
@@ -341,54 +387,77 @@ const entityWidth = (
   return clampNumber(widest, ER_MIN_WIDTH, ER_MAX_WIDTH);
 };
 
-const entityHeight = (attributes: readonly EntityAttribute[]): number =>
+const entityHeight = (
+  labelLineCount: number,
+  attributes: readonly EntityAttribute[]
+): number =>
   ER_HEADER_HEIGHT +
+  extraLabelLineHeight(labelLineCount) +
   attributes.length * ER_ATTRIBUTE_HEIGHT +
   ER_VERTICAL_PADDING;
+
+const decisionNodeSize = (labelLines: readonly string[]): NodeSize => {
+  const lineCount = labelLines.length;
+  if (lineCount <= 1) {
+    return { width: FLOW_DECISION_WIDTH, height: FLOW_DECISION_HEIGHT };
+  }
+  const height = FLOW_DECISION_HEIGHT + extraLabelLineHeight(lineCount);
+  const textWidth =
+    longestLabelLineLength(labelLines) * DECISION_LABEL_CHARACTER_WIDTH +
+    DECISION_LABEL_HORIZONTAL_PADDING;
+  const textHeight = lineCount * DIAGRAM_NODE_LINE_HEIGHT;
+  const availableWidthRatio = Math.max(0.2, 1 - textHeight / height);
+  const width = Math.max(FLOW_DECISION_WIDTH, textWidth / availableWidthRatio);
+  return { width, height };
+};
 
 const nodeSizeFor = (
   shape: DiagramNodeShape,
   label: string,
   attributes: readonly EntityAttribute[]
 ): NodeSize => {
+  const labelLines = labelLinesFor(label);
+  const longestLine = longestLabelLineLength(labelLines);
+  const lineCount = labelLines.length;
+  const extraHeight = extraLabelLineHeight(lineCount);
   if (shape === "start" || shape === "end") {
     return {
-      width: Math.max(FLOW_START_MIN_WIDTH, label.length * 9 + 88),
-      height: FLOW_START_HEIGHT,
+      width: Math.max(FLOW_START_MIN_WIDTH, longestLine * 9 + 88),
+      height: FLOW_START_HEIGHT + extraHeight,
     };
   }
   if (shape === "process") {
     return {
-      width: Math.max(FLOW_PROCESS_MIN_WIDTH, label.length * 8 + 64),
-      height: FLOW_PROCESS_HEIGHT,
+      width: Math.max(FLOW_PROCESS_MIN_WIDTH, longestLine * 8 + 64),
+      height: FLOW_PROCESS_HEIGHT + extraHeight,
     };
   }
   if (shape === "decision") {
-    return { width: FLOW_DECISION_WIDTH, height: FLOW_DECISION_HEIGHT };
+    return decisionNodeSize(labelLines);
   }
   if (shape === "participant") {
     return {
       width: clampNumber(
-        label.length * 8 + 56,
+        longestLine * 8 + 56,
         SEQUENCE_MIN_WIDTH,
         SEQUENCE_MAX_WIDTH
       ),
-      height: SEQUENCE_HEIGHT,
+      height: SEQUENCE_HEIGHT + extraHeight,
     };
   }
   if (shape === "entity") {
     return {
-      width: entityWidth(label, attributes),
-      height: entityHeight(attributes),
+      width: entityWidth(labelLines, attributes),
+      height: entityHeight(lineCount, attributes),
     };
   }
   return {
     width: clampNumber(
-      label.length * 9 + 88,
+      longestLine * 9 + 88,
       FREEFORM_MIN_WIDTH,
       FREEFORM_MAX_WIDTH
     ),
-    height: FREEFORM_HEIGHT,
+    height: FREEFORM_HEIGHT + extraHeight,
   };
 };
 
@@ -707,11 +776,50 @@ const cubicMidpoint = (
 const labelAbove = (
   text: string,
   point: DiagramScenePoint
-): DiagramSceneLabel => ({
-  text,
-  x: point.x,
-  y: point.y - 8,
-});
+): DiagramSceneLabel => {
+  const lines = text.split("\n");
+  if (lines.length <= 1) {
+    return {
+      text,
+      lines,
+      x: point.x,
+      y: point.y - DIAGRAM_EDGE_LABEL_SINGLE_LINE_OFFSET,
+    };
+  }
+  const blockHeight = lines.length * DIAGRAM_EDGE_LABEL_LINE_HEIGHT;
+  return {
+    text,
+    lines,
+    x: point.x,
+    y: point.y - blockHeight / 2,
+  };
+};
+
+const edgeLabelCenter = (label: DiagramSceneLabel): DiagramScenePoint => {
+  if (label.lines.length <= 1) {
+    return { x: label.x, y: label.y };
+  }
+  return {
+    x: label.x,
+    y:
+      label.y + ((label.lines.length - 1) * DIAGRAM_EDGE_LABEL_LINE_HEIGHT) / 2,
+  };
+};
+
+const edgeLabelBoundsPoints = (
+  label: DiagramSceneLabel
+): readonly DiagramScenePoint[] => {
+  if (label.lines.length <= 1) {
+    return [{ x: label.x, y: label.y }];
+  }
+  return [
+    { x: label.x, y: label.y },
+    {
+      x: label.x,
+      y: label.y + (label.lines.length - 1) * DIAGRAM_EDGE_LABEL_LINE_HEIGHT,
+    },
+  ];
+};
 
 const edgeLabelText = (label: string | null): string | null => {
   if (label === null) {
@@ -841,12 +949,12 @@ const buildStraightEdge = (
       ((targetAnchor.y - sourceAnchor.y) * 2) / 3 +
       normal.y * curveOffset,
   };
-  const labelPoint =
+  const midpoint =
     curveOffset === 0
       ? lineMidpoint(sourceAnchor, targetAnchor)
       : cubicMidpoint(sourceAnchor, control1, control2, targetAnchor);
   const labelText = edgeLabelText(item.edge.label);
-  const label = labelText === null ? null : labelAbove(labelText, labelPoint);
+  const label = labelText === null ? null : labelAbove(labelText, midpoint);
   const sourceCardinality = options.cardinalities
     ? parseCardinality(item.edge.data, "sourceCardinality")
     : null;
@@ -866,6 +974,9 @@ const buildStraightEdge = (
         : curvePath(sourceAnchor, control1, control2, targetAnchor),
     markerEnd: options.markerEnd,
     label,
+    sourcePoint: sourceAnchor,
+    targetPoint: targetAnchor,
+    labelPoint: label === null ? midpoint : edgeLabelCenter(label),
     sourceCardinality,
     targetCardinality,
     sourceCardinalityPosition:
@@ -878,7 +989,7 @@ const buildStraightEdge = (
     points.push(control1, control2);
   }
   if (label !== null) {
-    points.push({ x: label.x, y: label.y });
+    points.push(...edgeLabelBoundsPoints(label));
   }
   if (sceneEdge.sourceCardinalityPosition !== null) {
     points.push(sceneEdge.sourceCardinalityPosition);
@@ -906,19 +1017,23 @@ const buildCurvedLink = (
     y: targetAnchor.y,
   };
   const labelText = edgeLabelText(item.edge.label);
+  const curveMidpoint = cubicMidpoint(
+    sourceAnchor,
+    control1,
+    control2,
+    targetAnchor
+  );
   const label =
-    labelText === null
-      ? null
-      : labelAbove(
-          labelText,
-          cubicMidpoint(sourceAnchor, control1, control2, targetAnchor)
-        );
+    labelText === null ? null : labelAbove(labelText, curveMidpoint);
   const sceneEdge: DiagramSceneEdge = {
     edge: item.edge,
     shape: item.shape,
     path: curvePath(sourceAnchor, control1, control2, targetAnchor),
     markerEnd: false,
     label,
+    sourcePoint: sourceAnchor,
+    targetPoint: targetAnchor,
+    labelPoint: label === null ? curveMidpoint : edgeLabelCenter(label),
     sourceCardinality: null,
     targetCardinality: null,
     sourceCardinalityPosition: null,
@@ -931,7 +1046,7 @@ const buildCurvedLink = (
     targetAnchor,
   ];
   if (label !== null) {
-    points.push({ x: label.x, y: label.y });
+    points.push(...edgeLabelBoundsPoints(label));
   }
   return { sceneEdge, points };
 };
@@ -953,20 +1068,20 @@ const buildMessageEdge = (
     const control1: DiagramScenePoint = { x: sourceX + 56, y: rowY };
     const control2: DiagramScenePoint = { x: sourceX + 56, y: rowY + 28 };
     const end: DiagramScenePoint = { x: sourceX, y: rowY + 28 };
+    const midpoint = cubicMidpoint(start, control1, control2, end);
     const label =
       labelText === null
         ? null
-        : {
-            text: labelText,
-            x: sourceX + 28,
-            y: rowY - 8,
-          };
+        : labelAbove(labelText, { x: sourceX + 28, y: rowY });
     const sceneEdge: DiagramSceneEdge = {
       edge: item.edge,
       shape: item.shape,
       path: curvePath(start, control1, control2, end),
       markerEnd: true,
       label,
+      sourcePoint: start,
+      targetPoint: end,
+      labelPoint: label === null ? midpoint : edgeLabelCenter(label),
       sourceCardinality: null,
       targetCardinality: null,
       sourceCardinalityPosition: null,
@@ -974,20 +1089,23 @@ const buildMessageEdge = (
     };
     const points: DiagramScenePoint[] = [start, control1, control2, end];
     if (label !== null) {
-      points.push({ x: label.x, y: label.y });
+      points.push(...edgeLabelBoundsPoints(label));
     }
     return { sceneEdge, points };
   }
   const start: DiagramScenePoint = { x: sourceX, y: rowY };
   const end: DiagramScenePoint = { x: targetX, y: rowY };
-  const label =
-    labelText === null ? null : labelAbove(labelText, lineMidpoint(start, end));
+  const midpoint = lineMidpoint(start, end);
+  const label = labelText === null ? null : labelAbove(labelText, midpoint);
   const sceneEdge: DiagramSceneEdge = {
     edge: item.edge,
     shape: item.shape,
     path: linePath(start, end),
     markerEnd: true,
     label,
+    sourcePoint: start,
+    targetPoint: end,
+    labelPoint: label === null ? midpoint : edgeLabelCenter(label),
     sourceCardinality: null,
     targetCardinality: null,
     sourceCardinalityPosition: null,
@@ -995,7 +1113,7 @@ const buildMessageEdge = (
   };
   const points: DiagramScenePoint[] = [start, end];
   if (label !== null) {
-    points.push({ x: label.x, y: label.y });
+    points.push(...edgeLabelBoundsPoints(label));
   }
   return { sceneEdge, points };
 };
@@ -1037,7 +1155,15 @@ export const buildDiagramScene = (detail: MapDetail): DiagramScene => {
   const orderedNodes: OrderedNode[] = sortedNodes.map((node) => {
     const shape = nodeShapeFor(mapType, node.kind);
     const attributes = parseNodeAttributes(node.data);
-    const size = nodeSizeFor(shape, node.label, attributes);
+    const explicitSize = parseNodeSize(node.data);
+    const contentSize = nodeSizeFor(shape, node.label, attributes);
+    const size =
+      explicitSize === null
+        ? contentSize
+        : {
+            width: Math.max(explicitSize.width, contentSize.width),
+            height: Math.max(explicitSize.height, contentSize.height),
+          };
     return {
       node,
       shape,
@@ -1170,6 +1296,18 @@ export const buildDiagramScene = (detail: MapDetail): DiagramScene => {
   };
 };
 
+/** Viewport, camera, and screen point inputs for converting screen coordinates to world coordinates. */
+export interface DiagramScreenPointToWorldInput {
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly fit: DiagramFitView;
+  readonly zoom: number;
+  readonly panX: number;
+  readonly panY: number;
+  readonly screenX: number;
+  readonly screenY: number;
+}
+
 /** Computes the fit scale and bounds center for a diagram scene in a viewport. */
 export const diagramFitView = (
   scene: DiagramScene,
@@ -1203,5 +1341,18 @@ export const diagramFitView = (
     scale,
     centerX: bounds.x + bounds.width / 2,
     centerY: bounds.y + bounds.height / 2,
+  };
+};
+
+/** Converts a viewport-local screen point in pixels to diagram world coordinates. */
+export const diagramScreenPointToWorld = (
+  input: DiagramScreenPointToWorldInput
+): DiagramScenePoint => {
+  const scale = input.fit.scale * input.zoom;
+  const translateX = input.panX - input.fit.centerX * scale;
+  const translateY = input.panY - input.fit.centerY * scale;
+  return {
+    x: (input.screenX - input.viewportWidth / 2 - translateX) / scale,
+    y: (input.screenY - input.viewportHeight / 2 - translateY) / scale,
   };
 };

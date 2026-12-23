@@ -52,6 +52,23 @@ export const MapsHttpHandlers = HttpApiBuilder.group(
             )
           );
       }),
+      editMap: Effect.fn("MapsHttpHandlers.editMap")(function* editMapHandler({
+        params,
+        payload,
+      }) {
+        const actor = yield* CurrentUser;
+        return yield* maps
+          .editMap({
+            actor,
+            mapId: params.id,
+            operations: payload.operations,
+          })
+          .pipe(
+            Effect.catchTag("Maps.PersistenceError", (error) =>
+              Effect.die(error)
+            )
+          );
+      }),
     });
   })
 );

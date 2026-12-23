@@ -77,6 +77,24 @@ export interface MapsRepo {
   readonly insertMapNode: (
     node: MapNode
   ) => Effect.Effect<MapNode, PersistenceError>;
+  readonly upsertMapNode: (
+    node: MapNode
+  ) => Effect.Effect<MapNode, PersistenceError>;
+  readonly deleteMapNode: (
+    mapId: MapId,
+    nodeId: MapNodeId
+  ) => Effect.Effect<void, PersistenceError>;
+  readonly upsertMapEdge: (
+    edge: MapEdge
+  ) => Effect.Effect<MapEdge, PersistenceError>;
+  readonly deleteMapEdge: (
+    mapId: MapId,
+    edgeId: MapEdgeId
+  ) => Effect.Effect<void, PersistenceError>;
+  readonly updateMapUpdatedAt: (
+    mapId: MapId,
+    updatedAt: string
+  ) => Effect.Effect<void, PersistenceError>;
   readonly findMapById: (
     mapId: MapId
   ) => Effect.Effect<MapRecord | undefined, PersistenceError>;
@@ -109,6 +127,66 @@ export const makeMapsRepo = (sql: SqlClient.SqlClient): MapsRepo => {
     `.pipe(
       Effect.as(node),
       Effect.mapError(mapPersistenceError("insertMapNode"))
+    );
+
+  const upsertMapNode = (node: MapNode) =>
+    sql`
+      INSERT INTO map_nodes (id, map_id, kind, label, data, ordinal, created_at, updated_at)
+      VALUES (${node.id}, ${node.mapId}, ${node.kind}, ${node.label}, ${encodeJsonData(node.data)}, ${node.ordinal}, ${node.createdAt}, ${node.updatedAt})
+      ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind,
+        label = excluded.label,
+        data = excluded.data,
+        ordinal = excluded.ordinal,
+        updated_at = excluded.updated_at
+    `.pipe(
+      Effect.as(node),
+      Effect.mapError(mapPersistenceError("upsertMapNode"))
+    );
+
+  const deleteMapNode = (mapId: MapId, nodeId: MapNodeId) =>
+    sql`
+      DELETE FROM map_nodes
+      WHERE map_id = ${mapId} AND id = ${nodeId}
+    `.pipe(
+      Effect.asVoid,
+      Effect.mapError(mapPersistenceError("deleteMapNode"))
+    );
+
+  const upsertMapEdge = (edge: MapEdge) =>
+    sql`
+      INSERT INTO map_edges (id, map_id, kind, label, source_node_id, target_node_id, data, ordinal, created_at, updated_at)
+      VALUES (${edge.id}, ${edge.mapId}, ${edge.kind}, ${edge.label}, ${edge.sourceNodeId}, ${edge.targetNodeId}, ${encodeJsonData(edge.data)}, ${edge.ordinal}, ${edge.createdAt}, ${edge.updatedAt})
+      ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind,
+        label = excluded.label,
+        source_node_id = excluded.source_node_id,
+        target_node_id = excluded.target_node_id,
+        data = excluded.data,
+        ordinal = excluded.ordinal,
+        updated_at = excluded.updated_at
+    `.pipe(
+      Effect.as(edge),
+      Effect.mapError(mapPersistenceError("upsertMapEdge"))
+    );
+
+  const deleteMapEdge = (mapId: MapId, edgeId: MapEdgeId) =>
+    sql`
+      DELETE FROM map_edges
+      WHERE map_id = ${mapId} AND id = ${edgeId}
+    `.pipe(
+      Effect.asVoid,
+      Effect.mapError(mapPersistenceError("deleteMapEdge"))
+    );
+
+  const updateMapUpdatedAt = (mapId: MapId, updatedAt: string) =>
+    sql`
+      UPDATE maps
+      SET updated_at = ${updatedAt}
+      WHERE id = ${mapId}
+    `.pipe(
+      Effect.asVoid,
+      Effect.mapError(mapPersistenceError("updateMapUpdatedAt"))
     );
 
   const selectMapById = SqlSchema.findOneOption({
@@ -209,6 +287,11 @@ export const makeMapsRepo = (sql: SqlClient.SqlClient): MapsRepo => {
   return {
     insertMap,
     insertMapNode,
+    upsertMapNode,
+    deleteMapNode,
+    upsertMapEdge,
+    deleteMapEdge,
+    updateMapUpdatedAt,
     findMapById,
     listMapNodes,
     listMapEdges,

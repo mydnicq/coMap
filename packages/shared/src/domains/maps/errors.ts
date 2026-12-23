@@ -1,4 +1,4 @@
-/* eslint-disable unicorn/throw-new-error */
+/* eslint-disable max-classes-per-file, unicorn/throw-new-error */
 import { Schema } from "effect";
 
 import { MapId } from "./schemas.ts";
@@ -8,4 +8,11 @@ export class MapNotFound extends Schema.TaggedError<MapNotFound>()(
   "MapNotFound",
   { mapId: MapId },
   { httpApiStatus: 404 }
+) {}
+
+/** Error returned when map authoring operations are not valid for the map preset. */
+export class MapEditInvalid extends Schema.TaggedError<MapEditInvalid>()(
+  "MapEditInvalid",
+  { reason: Schema.String },
+  { httpApiStatus: 400 }
 ) {}

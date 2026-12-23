@@ -4,6 +4,8 @@ export const packageName = "@comap/shared";
 
 export * from "./domains/maps/schemas.ts";
 export * from "./domains/maps/diagram.ts";
+export * from "./domains/maps/authoring.ts";
+export * from "./domains/maps/rules.ts";
 export * from "./domains/maps/errors.ts";
 export * from "./domains/maps/presets.ts";
 export * from "./api/authorization.ts";
