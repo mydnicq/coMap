@@ -12,6 +12,8 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@effect/ui-devtools": "4.2.1",
     "@tailwindcss/vite": "4.3.5",
     "tailwindcss": "4.3.5",
     "vite": "8.4.5"
