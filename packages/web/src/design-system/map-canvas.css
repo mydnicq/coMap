@@ -423,6 +423,17 @@
     pointer-events: none;
   }
 
+  .diagram-arrow-layer {
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .diagram-edge-arrows {
+    fill: none;
+    stroke: transparent;
+    pointer-events: none;
+  }
+
   .diagram-lifeline {
     fill: none;
     stroke: var(--connector);
@@ -433,7 +444,7 @@
 
   .diagram-edge {
     fill: none;
-    stroke: var(--connector);
+    stroke: var(--edge-stroke, var(--connector));
     stroke-width: 1.65;
     stroke-linecap: round;
     stroke-linejoin: round;
@@ -470,6 +481,34 @@
     stroke: none;
   }
 
+  .diagram-arrow.default path {
+    fill: var(--connector);
+  }
+
+  .diagram-arrow.blue path {
+    fill: var(--blue);
+  }
+
+  .diagram-arrow.violet path {
+    fill: var(--violet);
+  }
+
+  .diagram-arrow.mint path {
+    fill: var(--mint);
+  }
+
+  .diagram-arrow.amber path {
+    fill: var(--amber);
+  }
+
+  .diagram-arrow.danger path {
+    fill: var(--danger);
+  }
+
+  .diagram-arrow.brand path {
+    fill: var(--brand);
+  }
+
   /* Diagram editor tools, selection, handles, and inline editors. */
   .canvas[data-tool="select"] .diagram-node {
     cursor: move;
@@ -478,6 +517,22 @@
   .canvas[data-tool="hand"] .diagram-viewport,
   .canvas[data-tool="hand"] .diagram-node {
     cursor: grab;
+  }
+
+  .canvas[data-tool="edge"] .diagram-node {
+    cursor: crosshair;
+  }
+
+  .canvas[data-tool="edge"] .diagram-node:hover {
+    border-color: var(--brand);
+    box-shadow:
+      0 0 0 1px var(--brand),
+      0 0 0 5px color-mix(in srgb, var(--brand) 11%, transparent),
+      var(--raised);
+  }
+
+  .canvas[data-tool="edge"] .diagram-node.decision:hover {
+    background: var(--brand);
   }
 
   .canvas[data-tool="node"] .diagram-viewport,
@@ -492,6 +547,141 @@
   .canvas[data-tool="node"] .diagram-viewport.dragging,
   .canvas[data-tool="edge"] .diagram-viewport.dragging {
     cursor: grabbing;
+  }
+
+  .canvas[data-tool="edge"] .diagram-viewport.dragging {
+    cursor: crosshair;
+  }
+
+  /* Floating edge style panel over the diagram canvas. */
+  .diagram-style-panel {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: 3;
+    display: grid;
+    gap: var(--space-3);
+    width: 232px;
+    max-width: calc(100% - 32px);
+    max-height: calc(100% - 32px);
+    overflow-y: auto;
+    padding: var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--raised);
+    color: var(--body-ink);
+  }
+
+  .diagram-style-section {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .diagram-style-label {
+    margin: 0;
+    color: var(--muted);
+    font: var(--caption);
+    font-weight: 600;
+  }
+
+  .diagram-style-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .diagram-style-swatch {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--input-line);
+    border-radius: var(--radius-full);
+    background: var(--swatch, var(--connector));
+    box-shadow: inset 0 0 0 2px
+      color-mix(in srgb, var(--surface) 72%, transparent);
+    cursor: pointer;
+  }
+
+  .diagram-style-swatch:hover {
+    border-color: var(--connector);
+  }
+
+  .diagram-style-swatch[aria-pressed="true"] {
+    border-color: var(--brand);
+    box-shadow:
+      inset 0 0 0 2px color-mix(in srgb, var(--surface) 72%, transparent),
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--brand);
+  }
+
+  .diagram-style-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .diagram-style-option {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 36px;
+    padding: 0;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--body-ink);
+    cursor: pointer;
+  }
+
+  .diagram-style-option:hover {
+    border-color: var(--connector);
+  }
+
+  .diagram-style-option[aria-pressed="true"] {
+    background: var(--tint);
+    border-color: var(--brand);
+    color: var(--accent);
+  }
+
+  .diagram-style-option svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .diagram-style-line {
+    display: block;
+    width: 24px;
+    height: 2px;
+    background: currentColor;
+  }
+
+  .diagram-style-line.w1 {
+    height: 1px;
+  }
+
+  .diagram-style-line.w2 {
+    height: 2px;
+  }
+
+  .diagram-style-line.w4 {
+    height: 4px;
+  }
+
+  .diagram-style-line.dashed {
+    background: repeating-linear-gradient(
+      90deg,
+      currentColor 0 6px,
+      transparent 6px 10px
+    );
+  }
+
+  .diagram-style-line.dotted {
+    background: repeating-linear-gradient(
+      90deg,
+      currentColor 0 2px,
+      transparent 2px 5px
+    );
   }
 
   .diagram-top-overlay {
@@ -511,6 +701,23 @@
 
   .diagram-top-overlay > * {
     pointer-events: auto;
+  }
+
+  .diagram-top-overlay > .diagram-edge-hint {
+    pointer-events: none;
+  }
+
+  .diagram-edge-hint {
+    max-width: 100%;
+    margin: 0;
+    padding: var(--space-1) var(--space-3);
+    border: 0;
+    border-radius: var(--radius-full);
+    background: var(--tint);
+    color: var(--accent);
+    font: var(--caption);
+    font-weight: 600;
+    text-align: center;
   }
 
   .toolbar.tools.diagram-tools {
@@ -552,6 +759,30 @@
 
   .diagram-node.decision[aria-pressed="true"] {
     background: var(--brand);
+  }
+
+  .diagram-node.connect-source {
+    border-color: var(--brand);
+    box-shadow:
+      0 0 0 1.5px var(--brand),
+      0 0 0 5px color-mix(in srgb, var(--brand) 14%, transparent),
+      var(--raised);
+  }
+
+  .diagram-node.connect-target {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 1.5px var(--accent),
+      0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent),
+      var(--raised);
+  }
+
+  .diagram-node.decision.connect-source {
+    background: var(--brand);
+  }
+
+  .diagram-node.decision.connect-target {
+    background: var(--accent);
   }
 
   .diagram-edge[data-selected="true"] {
@@ -995,6 +1226,15 @@
     .diagram-top-overlay {
       top: var(--space-2);
       max-width: calc(100% - var(--space-4));
+    }
+
+    .diagram-style-panel {
+      top: 12px;
+      left: 12px;
+      width: 220px;
+      max-width: calc(100% - 24px);
+      max-height: calc(100% - 24px);
+      padding: var(--space-2);
     }
 
     .toolbar.tools.diagram-tools {

@@ -22,6 +22,52 @@ export const DiagramCardinality = Schema.Literals(["one", "many"]);
 /** Type of one entity relationship end cardinality. */
 export type DiagramCardinality = typeof DiagramCardinality.Type;
 
+/** Theme-aware stroke color token name for diagram edges. */
+export const DiagramStrokeColor = Schema.Literals([
+  "default",
+  "blue",
+  "violet",
+  "mint",
+  "amber",
+  "danger",
+]);
+/** Type of a theme-aware stroke color token name for diagram edges. */
+export type DiagramStrokeColor = typeof DiagramStrokeColor.Type;
+
+/** Approved stroke width in pixels for diagram edges. */
+export const DiagramStrokeWidth = Schema.Literals([1, 2, 4]);
+/** Type of an approved stroke width in pixels for diagram edges. */
+export type DiagramStrokeWidth = typeof DiagramStrokeWidth.Type;
+
+/** Approved stroke dash style for diagram edges. */
+export const DiagramStrokeStyle = Schema.Literals([
+  "solid",
+  "dashed",
+  "dotted",
+]);
+/** Type of an approved stroke dash style for diagram edges. */
+export type DiagramStrokeStyle = typeof DiagramStrokeStyle.Type;
+
+/** Approved stroke dash style for diagram edges without dotted strokes. */
+export const DiagramDashedStrokeStyle = Schema.Literals(["solid", "dashed"]);
+/** Type of an approved stroke dash style for diagram edges without dotted strokes. */
+export type DiagramDashedStrokeStyle = typeof DiagramDashedStrokeStyle.Type;
+
+/** Approved path shape for a diagram edge arrow. */
+export const DiagramArrowType = Schema.Literals(["straight", "curved"]);
+/** Type of an approved path shape for a diagram edge arrow. */
+export type DiagramArrowType = typeof DiagramArrowType.Type;
+
+/** Approved arrowhead placement for a diagram edge. */
+export const DiagramArrowheads = Schema.Literals([
+  "none",
+  "start",
+  "end",
+  "both",
+]);
+/** Type of an approved arrowhead placement for a diagram edge. */
+export type DiagramArrowheads = typeof DiagramArrowheads.Type;
+
 /** One entity attribute row with a name and an optional type. */
 export const EntityAttribute = Schema.Struct({
   name: Schema.NonEmptyString,
@@ -49,14 +95,47 @@ export type EntityNodeData = typeof EntityNodeData.Type;
 
 /** Empty stored data for a standard diagram edge kind. */
 export const DiagramEdgeData = Schema.Struct({});
+/** Type of empty stored data for a standard diagram edge kind. */
+export type DiagramEdgeData = typeof DiagramEdgeData.Type;
 
-/** Optional stored data for an entity relationship edge with end cardinalities. */
+/** Optional stored data for a freeform link edge with stroke and arrow styling. */
+export const FreeformLinkData = Schema.Struct({
+  strokeColor: Schema.optional(DiagramStrokeColor),
+  strokeWidth: Schema.optional(DiagramStrokeWidth),
+  strokeStyle: Schema.optional(DiagramStrokeStyle),
+  arrowType: Schema.optional(DiagramArrowType),
+  arrowheads: Schema.optional(DiagramArrowheads),
+});
+/** Type of optional stored data for a freeform link edge with stroke and arrow styling. */
+export type FreeformLinkData = typeof FreeformLinkData.Type;
+
+/** Optional stored data for a sequence message edge with stroke color and dash style. */
+export const SequenceMessageData = Schema.Struct({
+  strokeColor: Schema.optional(DiagramStrokeColor),
+  strokeStyle: Schema.optional(DiagramDashedStrokeStyle),
+});
+/** Type of optional stored data for a sequence message edge with stroke color and dash style. */
+export type SequenceMessageData = typeof SequenceMessageData.Type;
+
+/** Optional stored data for an entity relationship edge with end cardinalities and stroke styling. */
 export const EntityRelationshipData = Schema.Struct({
   sourceCardinality: Schema.optional(DiagramCardinality),
   targetCardinality: Schema.optional(DiagramCardinality),
+  strokeColor: Schema.optional(DiagramStrokeColor),
+  strokeStyle: Schema.optional(DiagramDashedStrokeStyle),
 });
-/** Type of optional stored data for an entity relationship edge with end cardinalities. */
+/** Type of optional stored data for an entity relationship edge with end cardinalities and stroke styling. */
 export type EntityRelationshipData = typeof EntityRelationshipData.Type;
+
+/** Optional stored data for a flowchart transition edge with stroke and arrow styling. */
+export const FlowTransitionData = Schema.Struct({
+  strokeColor: Schema.optional(DiagramStrokeColor),
+  strokeWidth: Schema.optional(DiagramStrokeWidth),
+  strokeStyle: Schema.optional(DiagramStrokeStyle),
+  arrowType: Schema.optional(DiagramArrowType),
+});
+/** Type of optional stored data for a flowchart transition edge with stroke and arrow styling. */
+export type FlowTransitionData = typeof FlowTransitionData.Type;
 
 /** Approved diagram node kinds across current map type presets. */
 export const DiagramNodeKind = Schema.Literals([

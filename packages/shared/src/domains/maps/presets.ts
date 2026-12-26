@@ -1,10 +1,12 @@
 import { Schema } from "effect";
 
 import {
-  DiagramEdgeData,
   DiagramNodeData,
   EntityNodeData,
   EntityRelationshipData,
+  FlowTransitionData,
+  FreeformLinkData,
+  SequenceMessageData,
 } from "./diagram.ts";
 import type { MapSchemaVersion, MapType } from "./schemas.ts";
 
@@ -59,7 +61,7 @@ const mapTypePresets: readonly MapTypePreset[] = [
         displayName: "Link",
         defaultLabel: null,
         defaultData: {},
-        dataSchema: DiagramEdgeData,
+        dataSchema: FreeformLinkData,
       },
     ],
   },
@@ -84,7 +86,7 @@ const mapTypePresets: readonly MapTypePreset[] = [
         displayName: "Message",
         defaultLabel: null,
         defaultData: {},
-        dataSchema: DiagramEdgeData,
+        dataSchema: SequenceMessageData,
       },
     ],
   },
@@ -161,7 +163,7 @@ const mapTypePresets: readonly MapTypePreset[] = [
         displayName: "Transition",
         defaultLabel: null,
         defaultData: {},
-        dataSchema: DiagramEdgeData,
+        dataSchema: FlowTransitionData,
       },
     ],
   },

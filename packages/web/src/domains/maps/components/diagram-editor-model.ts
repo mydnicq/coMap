@@ -1,6 +1,11 @@
 /* eslint-disable no-redeclare */
 import {
+  DiagramArrowheads,
+  DiagramArrowType,
   DiagramCardinality,
+  DiagramStrokeColor,
+  DiagramStrokeStyle,
+  DiagramStrokeWidth,
   MapEdgeId,
   MapEdgeInput,
   MapEditOperation,
@@ -43,6 +48,30 @@ export const DiagramEditorEditAction = Schema.Literals([
 ]);
 /** Type of a local history transition applied after an edit command succeeds. */
 export type DiagramEditorEditAction = typeof DiagramEditorEditAction.Type;
+
+/** Editable diagram edge style field changed from the floating edge style panel. */
+export const DiagramEditorEdgeStyleField = Schema.Literals([
+  "strokeColor",
+  "strokeWidth",
+  "strokeStyle",
+  "arrowType",
+  "arrowheads",
+]);
+/** Type of an editable diagram edge style field changed from the style panel. */
+export type DiagramEditorEdgeStyleField =
+  typeof DiagramEditorEdgeStyleField.Type;
+
+/** Editable diagram edge style value changed from the floating edge style panel. */
+export const DiagramEditorEdgeStyleValue = Schema.Union([
+  DiagramStrokeColor,
+  DiagramStrokeWidth,
+  DiagramStrokeStyle,
+  DiagramArrowType,
+  DiagramArrowheads,
+]);
+/** Type of an editable diagram edge style value changed from the style panel. */
+export type DiagramEditorEdgeStyleValue =
+  typeof DiagramEditorEdgeStyleValue.Type;
 
 /** Serializable node and edge snapshot stored for diagram copy and paste. */
 export const DiagramEditorClipboardSnapshot = Schema.Struct({
@@ -117,8 +146,11 @@ export const DiagramEditorInteraction = UiSchema.TaggedEnum({
   ConnectingEdge: {
     pointerId: Schema.Number,
     sourceNodeId: MapNodeId,
+    startWorldX: Schema.Number,
+    startWorldY: Schema.Number,
     currentWorldX: Schema.Number,
     currentWorldY: Schema.Number,
+    dragged: Schema.Boolean,
   },
   RewiringEdge: {
     pointerId: Schema.Number,
@@ -284,6 +316,10 @@ export const DiagramEditorMessage = UiSchema.TaggedEnum({
   RemovedDiagramAttributeRow: { index: Schema.Number },
   UpdatedDiagramEdgeSourceCardinality: { value: DiagramCardinality },
   UpdatedDiagramEdgeTargetCardinality: { value: DiagramCardinality },
+  UpdatedDiagramEdgeStyle: {
+    field: DiagramEditorEdgeStyleField,
+    value: DiagramEditorEdgeStyleValue,
+  },
   CommittedDiagramInlineEditor: { focusViewport: Schema.Boolean },
   SucceededDiagramEdit: {
     action: DiagramEditorEditAction,

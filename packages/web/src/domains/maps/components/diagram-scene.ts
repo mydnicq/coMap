@@ -1,9 +1,16 @@
+import { resolveEdgeStyle } from "@comap/shared";
 import type {
+  DiagramArrowheads,
+  DiagramArrowType,
+  DiagramStrokeColor,
+  DiagramStrokeStyle,
+  DiagramStrokeWidth,
   EntityAttribute,
   MapDetail,
   MapEdge,
   MapNode,
   MapType,
+  ResolvedEdgeStyle,
 } from "@comap/shared";
 
 import { mapTypeTone } from "../domain.ts";
@@ -71,7 +78,17 @@ export interface DiagramSceneEdge {
   readonly edge: MapEdge;
   readonly shape: DiagramEdgeShape;
   readonly path: string;
+  /** Whether the edge renders a start arrowhead. */
+  readonly markerStart: boolean;
   readonly markerEnd: boolean;
+  /** Resolved theme-aware stroke color token name applied by the view. */
+  readonly strokeColor: DiagramStrokeColor;
+  /** Resolved stroke width in pixels applied by the view. */
+  readonly strokeWidth: DiagramStrokeWidth;
+  /** Resolved stroke dash style applied by the view. */
+  readonly strokeStyle: DiagramStrokeStyle;
+  /** Resolved edge path shape used for arrow rendering. */
+  readonly arrowType: DiagramArrowType;
   readonly label: DiagramSceneLabel | null;
   /** Resolved source anchor point used by the edge path in world pixels. */
   readonly sourcePoint: DiagramScenePoint;
@@ -134,6 +151,7 @@ interface OrderedNode {
 interface OrderedEdge {
   readonly edge: MapEdge;
   readonly shape: DiagramEdgeShape;
+  readonly style: ResolvedEdgeStyle;
 }
 
 interface ResolvedNode extends OrderedNode {
@@ -193,6 +211,9 @@ const DIAGRAM_FIT_MIN_SCALE = 0.2;
 const CARDINALITY_EDGE_OFFSET = 16;
 const CARDINALITY_SIDE_OFFSET = 8;
 const FLOW_TRANSITION_SEPARATION = 56;
+const FLOW_CURVED_TRANSITION_BEND_RATIO = 0.16;
+const FLOW_CURVED_TRANSITION_BEND_MIN = 16;
+const FLOW_CURVED_TRANSITION_BEND_MAX = 48;
 const DIAGRAM_NODE_LINE_HEIGHT = 24;
 const DIAGRAM_EDGE_LABEL_LINE_HEIGHT = 14;
 const DIAGRAM_EDGE_LABEL_SINGLE_LINE_OFFSET = 8;
@@ -773,6 +794,57 @@ const cubicMidpoint = (
   y: (start.y + 3 * control1.y + 3 * control2.y + end.y) / 8,
 });
 
+const resolvedSceneEdgeStyleFields = (
+  style: ResolvedEdgeStyle
+): Pick<
+  DiagramSceneEdge,
+  "strokeColor" | "strokeWidth" | "strokeStyle" | "arrowType"
+> => ({
+  strokeColor: style.strokeColor,
+  strokeWidth: style.strokeWidth,
+  strokeStyle: style.strokeStyle,
+  arrowType: style.arrowType,
+});
+
+const freeformLinkMarkers = (
+  arrowheads: DiagramArrowheads
+): {
+  readonly markerStart: boolean;
+  readonly markerEnd: boolean;
+} => ({
+  markerStart: arrowheads === "start" || arrowheads === "both",
+  markerEnd: arrowheads === "end" || arrowheads === "both",
+});
+
+const flowCurvedControls = (
+  sourceAnchor: DiagramScenePoint,
+  targetAnchor: DiagramScenePoint
+): {
+  readonly control1: DiagramScenePoint;
+  readonly control2: DiagramScenePoint;
+} => {
+  const dx = targetAnchor.x - sourceAnchor.x;
+  const dy = targetAnchor.y - sourceAnchor.y;
+  const length = Math.hypot(dx, dy);
+  const bend = clampNumber(
+    length * FLOW_CURVED_TRANSITION_BEND_RATIO,
+    FLOW_CURVED_TRANSITION_BEND_MIN,
+    FLOW_CURVED_TRANSITION_BEND_MAX
+  );
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    const midX = (sourceAnchor.x + targetAnchor.x) / 2;
+    return {
+      control1: { x: midX + bend, y: sourceAnchor.y },
+      control2: { x: midX - bend, y: targetAnchor.y },
+    };
+  }
+  const midY = (sourceAnchor.y + targetAnchor.y) / 2;
+  return {
+    control1: { x: sourceAnchor.x, y: midY + bend },
+    control2: { x: targetAnchor.x, y: midY - bend },
+  };
+};
+
 const labelAbove = (
   text: string,
   point: DiagramScenePoint
@@ -920,6 +992,7 @@ const buildStraightEdge = (
   source: ResolvedNode,
   target: ResolvedNode,
   options: {
+    readonly markerStart: boolean;
     readonly markerEnd: boolean;
     readonly cardinalities: boolean;
     readonly curveOffset?: number;
@@ -972,7 +1045,9 @@ const buildStraightEdge = (
       curveOffset === 0
         ? linePath(sourceAnchor, targetAnchor)
         : curvePath(sourceAnchor, control1, control2, targetAnchor),
+    markerStart: options.markerStart,
     markerEnd: options.markerEnd,
+    ...resolvedSceneEdgeStyleFields(item.style),
     label,
     sourcePoint: sourceAnchor,
     targetPoint: targetAnchor,
@@ -1003,7 +1078,11 @@ const buildStraightEdge = (
 const buildCurvedLink = (
   item: OrderedEdge,
   source: ResolvedNode,
-  target: ResolvedNode
+  target: ResolvedNode,
+  markers: {
+    readonly markerStart: boolean;
+    readonly markerEnd: boolean;
+  }
 ): BuiltEdge => {
   const sourceAnchor = boxAnchor(source, { x: target.x, y: target.y });
   const targetAnchor = boxAnchor(target, { x: source.x, y: source.y });
@@ -1029,7 +1108,9 @@ const buildCurvedLink = (
     edge: item.edge,
     shape: item.shape,
     path: curvePath(sourceAnchor, control1, control2, targetAnchor),
-    markerEnd: false,
+    markerStart: markers.markerStart,
+    markerEnd: markers.markerEnd,
+    ...resolvedSceneEdgeStyleFields(item.style),
     label,
     sourcePoint: sourceAnchor,
     targetPoint: targetAnchor,
@@ -1077,7 +1158,9 @@ const buildMessageEdge = (
       edge: item.edge,
       shape: item.shape,
       path: curvePath(start, control1, control2, end),
+      markerStart: false,
       markerEnd: true,
+      ...resolvedSceneEdgeStyleFields(item.style),
       label,
       sourcePoint: start,
       targetPoint: end,
@@ -1101,7 +1184,9 @@ const buildMessageEdge = (
     edge: item.edge,
     shape: item.shape,
     path: linePath(start, end),
+    markerStart: false,
     markerEnd: true,
+    ...resolvedSceneEdgeStyleFields(item.style),
     label,
     sourcePoint: start,
     targetPoint: end,
@@ -1112,6 +1197,51 @@ const buildMessageEdge = (
     targetCardinalityPosition: null,
   };
   const points: DiagramScenePoint[] = [start, end];
+  if (label !== null) {
+    points.push(...edgeLabelBoundsPoints(label));
+  }
+  return { sceneEdge, points };
+};
+
+const buildCurvedTransition = (
+  item: OrderedEdge,
+  source: ResolvedNode,
+  target: ResolvedNode
+): BuiltEdge => {
+  const sourceAnchor = boxAnchor(source, { x: target.x, y: target.y });
+  const targetAnchor = boxAnchor(target, { x: source.x, y: source.y });
+  const { control1, control2 } = flowCurvedControls(sourceAnchor, targetAnchor);
+  const curveMidpoint = cubicMidpoint(
+    sourceAnchor,
+    control1,
+    control2,
+    targetAnchor
+  );
+  const labelText = edgeLabelText(item.edge.label);
+  const label =
+    labelText === null ? null : labelAbove(labelText, curveMidpoint);
+  const sceneEdge: DiagramSceneEdge = {
+    edge: item.edge,
+    shape: item.shape,
+    path: curvePath(sourceAnchor, control1, control2, targetAnchor),
+    markerStart: false,
+    markerEnd: true,
+    ...resolvedSceneEdgeStyleFields(item.style),
+    label,
+    sourcePoint: sourceAnchor,
+    targetPoint: targetAnchor,
+    labelPoint: label === null ? curveMidpoint : edgeLabelCenter(label),
+    sourceCardinality: null,
+    targetCardinality: null,
+    sourceCardinalityPosition: null,
+    targetCardinalityPosition: null,
+  };
+  const points: DiagramScenePoint[] = [
+    sourceAnchor,
+    control1,
+    control2,
+    targetAnchor,
+  ];
   if (label !== null) {
     points.push(...edgeLabelBoundsPoints(label));
   }
@@ -1176,6 +1306,7 @@ export const buildDiagramScene = (detail: MapDetail): DiagramScene => {
   const orderedEdges: OrderedEdge[] = sortedEdges.map((edge) => ({
     edge,
     shape: edgeShapeFor(mapType, edge.kind),
+    style: resolveEdgeStyle(mapType, edge.data),
   }));
 
   const fallbackCenters = fallbackCentersFor(
@@ -1254,20 +1385,34 @@ export const buildDiagramScene = (detail: MapDetail): DiagramScene => {
       messageRowIndex += 1;
       built = buildMessageEdge(item, source, target, rowY);
     } else if (item.shape === "link") {
-      built = buildCurvedLink(item, source, target);
+      const markers = freeformLinkMarkers(item.style.arrowheads);
+      built =
+        item.style.arrowType === "straight"
+          ? buildStraightEdge(item, source, target, {
+              markerStart: markers.markerStart,
+              markerEnd: markers.markerEnd,
+              cardinalities: false,
+            })
+          : buildCurvedLink(item, source, target, markers);
     } else if (item.shape === "transition") {
-      built = buildStraightEdge(item, source, target, {
-        markerEnd: true,
-        cardinalities: false,
-        curveOffset: transitionOffsets.get(item.edge.id) ?? 0,
-      });
+      built =
+        item.style.arrowType === "curved"
+          ? buildCurvedTransition(item, source, target)
+          : buildStraightEdge(item, source, target, {
+              markerStart: false,
+              markerEnd: true,
+              cardinalities: false,
+              curveOffset: transitionOffsets.get(item.edge.id) ?? 0,
+            });
     } else if (item.shape === "relationship") {
       built = buildStraightEdge(item, source, target, {
+        markerStart: false,
         markerEnd: false,
         cardinalities: true,
       });
     } else {
       built = buildStraightEdge(item, source, target, {
+        markerStart: false,
         markerEnd: false,
         cardinalities: false,
       });

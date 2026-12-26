@@ -1,7 +1,14 @@
-import { currentMapTypePreset, MapEdgeId, MapNodeId } from "@comap/shared";
+import {
+  currentMapTypePreset,
+  edgeStyleCapabilitiesForMapType,
+  MapEdgeId,
+  MapNodeId,
+  resolveEdgeStyle,
+} from "@comap/shared";
 import type {
   DiagramKindPreset,
   DiagramPosition,
+  EdgeStyleCapabilities,
   MapDetail,
   MapEdge,
   MapEdgeInput,
@@ -9,10 +16,16 @@ import type {
   MapNode,
   MapNodeInput,
   MapType,
+  ResolvedEdgeStyle,
+  UpsertMapEdgeOperation,
   UpsertMapNodeOperation,
 } from "@comap/shared";
 import type { Schema } from "effect";
 
+import type {
+  DiagramEditorEdgeStyleField,
+  DiagramEditorEdgeStyleValue,
+} from "./diagram-editor-model.ts";
 import type {
   DiagramScene,
   DiagramSceneBounds,
@@ -95,6 +108,14 @@ export interface PasteDiagramClipboardResult {
   readonly operations: readonly MapEditOperation[];
   readonly nodeIds: readonly MapNodeId[];
   readonly edgeIds: readonly MapEdgeId[];
+}
+
+/** Input for setting one edge style field on selected diagram edges. */
+export interface BuildDiagramEdgeStyleOperationsInput {
+  readonly mapType: MapType;
+  readonly edges: readonly MapEdge[];
+  readonly field: DiagramEditorEdgeStyleField;
+  readonly value: DiagramEditorEdgeStyleValue;
 }
 
 /** Input for duplicating selected diagram elements with a small offset. */
@@ -184,13 +205,16 @@ const mapNodeToInput = (
   createdAt: node.createdAt,
 });
 
-const mapEdgeToInput = (edge: MapEdge): MapEdgeInput => ({
+const mapEdgeToInput = (
+  edge: MapEdge,
+  data: Schema.Json = edge.data
+): MapEdgeInput => ({
   id: edge.id,
   kind: edge.kind,
   label: edge.label,
   sourceNodeId: edge.sourceNodeId,
   targetNodeId: edge.targetNodeId,
-  data: edge.data,
+  data,
   ordinal: edge.ordinal,
   createdAt: edge.createdAt,
 });
@@ -464,6 +488,93 @@ export const resizeSelectedDiagramNodes = (
     operations.push({
       _tag: "UpsertMapNode",
       node: mapNodeToInput(sceneNode.node, data),
+    });
+  }
+  return operations;
+};
+
+const edgeStyleValueAllowed = (
+  capabilities: EdgeStyleCapabilities,
+  field: DiagramEditorEdgeStyleField,
+  value: DiagramEditorEdgeStyleValue
+): boolean => {
+  switch (field) {
+    case "strokeColor": {
+      return capabilities.strokeColors.some((option) => option === value);
+    }
+    case "strokeWidth": {
+      return capabilities.strokeWidths.some((option) => option === value);
+    }
+    case "strokeStyle": {
+      return capabilities.strokeStyles.some((option) => option === value);
+    }
+    case "arrowType": {
+      return capabilities.arrowTypes.some((option) => option === value);
+    }
+    case "arrowheads": {
+      return capabilities.arrowheads.some((option) => option === value);
+    }
+    default: {
+      return false;
+    }
+  }
+};
+
+const resolvedEdgeStyleFieldValue = (
+  style: ResolvedEdgeStyle,
+  field: DiagramEditorEdgeStyleField
+): DiagramEditorEdgeStyleValue => {
+  switch (field) {
+    case "strokeColor": {
+      return style.strokeColor;
+    }
+    case "strokeWidth": {
+      return style.strokeWidth;
+    }
+    case "strokeStyle": {
+      return style.strokeStyle;
+    }
+    case "arrowType": {
+      return style.arrowType;
+    }
+    case "arrowheads": {
+      return style.arrowheads;
+    }
+    default: {
+      return style.strokeColor;
+    }
+  }
+};
+
+/** Builds upsert operations that set one edge style field on every edge, skipping when all already match. */
+export const buildDiagramEdgeStyleOperations = (
+  input: BuildDiagramEdgeStyleOperationsInput
+): readonly UpsertMapEdgeOperation[] => {
+  const capabilities = edgeStyleCapabilitiesForMapType(input.mapType);
+  if (
+    input.edges.length === 0 ||
+    !edgeStyleValueAllowed(capabilities, input.field, input.value)
+  ) {
+    return [];
+  }
+  const allAlreadyMatch = input.edges.every(
+    (edge) =>
+      resolvedEdgeStyleFieldValue(
+        resolveEdgeStyle(input.mapType, edge.data),
+        input.field
+      ) === input.value
+  );
+  if (allAlreadyMatch) {
+    return [];
+  }
+  const patch: Record<string, Schema.Json> = {
+    [input.field]: input.value,
+  };
+  const operations: UpsertMapEdgeOperation[] = [];
+  for (const edge of input.edges) {
+    operations.push({
+      _tag: "UpsertMapEdge",
+      edge: mapEdgeToInput(edge, mergeDiagramData(edge.data, patch)),
     });
   }
   return operations;

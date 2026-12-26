@@ -50,7 +50,9 @@ const validateEdgeData = (
   if (kindPreset === undefined) {
     return Effect.succeed(edge);
   }
-  const validation = Schema.decodeResult(kindPreset.dataSchema)(edge.data);
+  const validation = Schema.decodeResult(kindPreset.dataSchema, {
+    onExcessProperty: "error",
+  })(edge.data);
   if (Result.isFailure(validation)) {
     return Effect.fail(
       new PersistenceError({

@@ -1,6 +1,13 @@
 import { Database } from "bun:sqlite";
 
-import { Api, MapEdgeId, MapId, MapNodeId } from "@comap/shared";
+import {
+  Api,
+  edgeStyleCapabilitiesForMapType,
+  MapEdgeId,
+  MapId,
+  MapNodeId,
+  resolveEdgeStyle,
+} from "@comap/shared";
 import type {
   MapEdgeInput,
   MapEditOperation,
@@ -149,6 +156,36 @@ const makeProcessNodeInput = (id: MapNodeId, label: string): MapNodeInput => ({
   kind: "process",
   label,
   data: { position: { x: 0, y: 0 } },
+  ordinal: null,
+});
+
+const makeDiagramNodeInput = (
+  id: MapNodeId,
+  kind: string,
+  label: string,
+  data: MapNodeInput["data"] = {}
+): MapNodeInput => ({
+  id,
+  kind,
+  label,
+  data,
+  ordinal: null,
+});
+
+const makeDiagramEdgeInput = (input: {
+  readonly id: MapEdgeId;
+  readonly kind: string;
+  readonly label?: string | null;
+  readonly sourceNodeId: MapNodeId;
+  readonly targetNodeId: MapNodeId;
+  readonly data: MapEdgeInput["data"];
+}): MapEdgeInput => ({
+  id: input.id,
+  kind: input.kind,
+  label: input.label ?? null,
+  sourceNodeId: input.sourceNodeId,
+  targetNodeId: input.targetNodeId,
+  data: input.data,
   ordinal: null,
 });
 
@@ -710,7 +747,13 @@ describe("Maps HTTP integration", () => {
           label: "Connects",
           sourceNodeId: firstNodeId,
           targetNodeId: secondNodeId,
-          data: { route: "straight" },
+          data: {
+            strokeColor: "blue",
+            strokeWidth: 4,
+            strokeStyle: "dashed",
+            arrowType: "curved",
+            arrowheads: "both",
+          },
           ordinal: null,
         };
 
@@ -1439,6 +1482,609 @@ describe("Maps HTTP integration", () => {
           flowEdited.edges.map((edge) => edge.kind),
           ["transition", "transition"]
         );
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit freeform link → persists and returns all edge style fields and allowed values",
+    () =>
+      Effect.gen(function* editFreeformLinkStyles() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Styled freeform links", mapType: "freeform" },
+        });
+        const [seedNode] = created.nodes;
+        assert.isDefined(seedNode);
+        const secondNodeId = MapNodeId.make(crypto.randomUUID());
+        const linkStyles = [
+          {
+            strokeColor: "default",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            arrowType: "straight",
+            arrowheads: "none",
+          },
+          {
+            strokeColor: "blue",
+            strokeWidth: 2,
+            strokeStyle: "dashed",
+            arrowType: "curved",
+            arrowheads: "start",
+          },
+          {
+            strokeColor: "violet",
+            strokeWidth: 4,
+            strokeStyle: "dotted",
+            arrowType: "straight",
+            arrowheads: "end",
+          },
+          {
+            strokeColor: "mint",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            arrowType: "curved",
+            arrowheads: "both",
+          },
+          {
+            strokeColor: "amber",
+            strokeWidth: 2,
+            strokeStyle: "dashed",
+            arrowType: "straight",
+            arrowheads: "none",
+          },
+          {
+            strokeColor: "danger",
+            strokeWidth: 4,
+            strokeStyle: "dotted",
+            arrowType: "curved",
+            arrowheads: "start",
+          },
+        ];
+        const linkEdges: readonly MapEdgeInput[] = linkStyles.map((data) =>
+          makeDiagramEdgeInput({
+            id: MapEdgeId.make(crypto.randomUUID()),
+            kind: "link",
+            label: null,
+            sourceNodeId: seedNode.id,
+            targetNodeId: secondNodeId,
+            data,
+          })
+        );
+
+        const edited = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(secondNodeId, "node", "Second node"),
+              },
+              ...linkEdges.map((edge): MapEditOperation => ({
+                _tag: "UpsertMapEdge",
+                edge,
+              })),
+            ],
+          },
+        });
+
+        for (const edge of linkEdges) {
+          const savedEdge = edited.edges.find(
+            (candidate) => candidate.id === edge.id
+          );
+          assert.isDefined(savedEdge);
+          assert.deepStrictEqual(savedEdge.data, edge.data);
+        }
+        const reloaded = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.deepStrictEqual(reloaded, edited);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit sequence message → persists solid and dashed strokes and rejects unsupported edge style fields",
+    () =>
+      Effect.gen(function* editSequenceMessageStyles() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Styled sequence", mapType: "sequence" },
+        });
+        const clientNodeId = MapNodeId.make(crypto.randomUUID());
+        const serverNodeId = MapNodeId.make(crypto.randomUUID());
+        const solidEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const dashedEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const solidData = { strokeColor: "default", strokeStyle: "solid" };
+        const dashedData = { strokeColor: "violet", strokeStyle: "dashed" };
+
+        const edited = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(
+                  clientNodeId,
+                  "participant",
+                  "Client"
+                ),
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(
+                  serverNodeId,
+                  "participant",
+                  "Server"
+                ),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeDiagramEdgeInput({
+                  id: solidEdgeId,
+                  kind: "message",
+                  label: "sync",
+                  sourceNodeId: clientNodeId,
+                  targetNodeId: serverNodeId,
+                  data: solidData,
+                }),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeDiagramEdgeInput({
+                  id: dashedEdgeId,
+                  kind: "message",
+                  label: "async",
+                  sourceNodeId: serverNodeId,
+                  targetNodeId: clientNodeId,
+                  data: dashedData,
+                }),
+              },
+            ],
+          },
+        });
+
+        const solidEdge = edited.edges.find((edge) => edge.id === solidEdgeId);
+        assert.isDefined(solidEdge);
+        assert.deepStrictEqual(solidEdge.data, solidData);
+        const dashedEdge = edited.edges.find(
+          (edge) => edge.id === dashedEdgeId
+        );
+        assert.isDefined(dashedEdge);
+        assert.deepStrictEqual(dashedEdge.data, dashedData);
+
+        for (const invalidData of [
+          { strokeStyle: "dotted" },
+          { strokeWidth: 2 },
+          { arrowType: "straight" },
+          { arrowheads: "end" },
+        ]) {
+          yield* expectMapEditInvalid(created.map.id, [
+            {
+              _tag: "UpsertMapEdge",
+              edge: makeDiagramEdgeInput({
+                id: MapEdgeId.make(crypto.randomUUID()),
+                kind: "message",
+                label: "invalid",
+                sourceNodeId: clientNodeId,
+                targetNodeId: serverNodeId,
+                data: invalidData,
+              }),
+            },
+          ]);
+        }
+
+        const reloaded = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.strictEqual(reloaded.edges.length, 2);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit ER relationship → persists color, solid and dashed styles, and cardinalities while rejecting unsupported edge style fields",
+    () =>
+      Effect.gen(function* editEntityRelationshipStyles() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Styled ER", mapType: "er" },
+        });
+        const customerNodeId = MapNodeId.make(crypto.randomUUID());
+        const orderNodeId = MapNodeId.make(crypto.randomUUID());
+        const solidEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const dashedEdgeId = MapEdgeId.make(crypto.randomUUID());
+        const solidData = {
+          sourceCardinality: "one",
+          targetCardinality: "many",
+          strokeColor: "blue",
+          strokeStyle: "solid",
+        };
+        const dashedData = {
+          sourceCardinality: "many",
+          targetCardinality: "many",
+          strokeColor: "amber",
+          strokeStyle: "dashed",
+        };
+
+        const edited = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(
+                  customerNodeId,
+                  "entity",
+                  "Customer"
+                ),
+              },
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(orderNodeId, "entity", "Order"),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeDiagramEdgeInput({
+                  id: solidEdgeId,
+                  kind: "relationship",
+                  label: "places",
+                  sourceNodeId: customerNodeId,
+                  targetNodeId: orderNodeId,
+                  data: solidData,
+                }),
+              },
+              {
+                _tag: "UpsertMapEdge",
+                edge: makeDiagramEdgeInput({
+                  id: dashedEdgeId,
+                  kind: "relationship",
+                  label: "relates",
+                  sourceNodeId: orderNodeId,
+                  targetNodeId: customerNodeId,
+                  data: dashedData,
+                }),
+              },
+            ],
+          },
+        });
+
+        const solidEdge = edited.edges.find((edge) => edge.id === solidEdgeId);
+        assert.isDefined(solidEdge);
+        assert.deepStrictEqual(solidEdge.data, solidData);
+        const dashedEdge = edited.edges.find(
+          (edge) => edge.id === dashedEdgeId
+        );
+        assert.isDefined(dashedEdge);
+        assert.deepStrictEqual(dashedEdge.data, dashedData);
+
+        for (const invalidData of [
+          { strokeStyle: "dotted" },
+          { strokeWidth: 2 },
+          { arrowType: "straight" },
+          { arrowheads: "none" },
+        ]) {
+          yield* expectMapEditInvalid(created.map.id, [
+            {
+              _tag: "UpsertMapEdge",
+              edge: makeDiagramEdgeInput({
+                id: MapEdgeId.make(crypto.randomUUID()),
+                kind: "relationship",
+                label: "invalid",
+                sourceNodeId: customerNodeId,
+                targetNodeId: orderNodeId,
+                data: invalidData,
+              }),
+            },
+          ]);
+        }
+
+        const reloaded = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.strictEqual(reloaded.edges.length, 2);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit flowchart transition → persists color, width, all styles, and arrow types while rejecting arrowheads",
+    () =>
+      Effect.gen(function* editFlowTransitionStyles() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Styled flow", mapType: "flow" },
+        });
+        const [startNode] = created.nodes;
+        assert.isDefined(startNode);
+        const processNodeId = MapNodeId.make(crypto.randomUUID());
+        const transitionStyles = [
+          {
+            strokeColor: "default",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            arrowType: "straight",
+          },
+          {
+            strokeColor: "blue",
+            strokeWidth: 2,
+            strokeStyle: "dashed",
+            arrowType: "curved",
+          },
+          {
+            strokeColor: "danger",
+            strokeWidth: 4,
+            strokeStyle: "dotted",
+            arrowType: "straight",
+          },
+        ];
+        const transitionEdges: readonly MapEdgeInput[] = transitionStyles.map(
+          (data) =>
+            makeDiagramEdgeInput({
+              id: MapEdgeId.make(crypto.randomUUID()),
+              kind: "transition",
+              label: null,
+              sourceNodeId: startNode.id,
+              targetNodeId: processNodeId,
+              data,
+            })
+        );
+
+        const edited = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(processNodeId, "process", "Process"),
+              },
+              ...transitionEdges.map((edge): MapEditOperation => ({
+                _tag: "UpsertMapEdge",
+                edge,
+              })),
+            ],
+          },
+        });
+
+        for (const edge of transitionEdges) {
+          const savedEdge = edited.edges.find(
+            (candidate) => candidate.id === edge.id
+          );
+          assert.isDefined(savedEdge);
+          assert.deepStrictEqual(savedEdge.data, edge.data);
+        }
+
+        for (const invalidData of [
+          { arrowheads: "end" },
+          { arrowheads: "none" },
+        ]) {
+          yield* expectMapEditInvalid(created.map.id, [
+            {
+              _tag: "UpsertMapEdge",
+              edge: makeDiagramEdgeInput({
+                id: MapEdgeId.make(crypto.randomUUID()),
+                kind: "transition",
+                label: "invalid",
+                sourceNodeId: startNode.id,
+                targetNodeId: processNodeId,
+                data: invalidData,
+              }),
+            },
+          ]);
+        }
+
+        const reloaded = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        assert.strictEqual(reloaded.edges.length, transitionEdges.length);
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Edit map with invalid edge style values → rejects with HTTP 400 and rolls back the batch",
+    () =>
+      Effect.gen(function* editInvalidEdgeStyleRollback() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Invalid edge styles", mapType: "freeform" },
+        });
+        const [seedNode] = created.nodes;
+        assert.isDefined(seedNode);
+        const targetNodeId = MapNodeId.make(crypto.randomUUID());
+        const baseline = yield* client.maps.editMap({
+          params: { id: created.map.id },
+          payload: {
+            operations: [
+              {
+                _tag: "UpsertMapNode",
+                node: makeDiagramNodeInput(targetNodeId, "node", "Target node"),
+              },
+            ],
+          },
+        });
+
+        const invalidStyleCases = [
+          { label: "color", data: { strokeColor: "pink" } },
+          { label: "width", data: { strokeWidth: 3 } },
+          { label: "style", data: { strokeStyle: "double" } },
+        ];
+        for (const invalidCase of invalidStyleCases) {
+          yield* expectMapEditInvalid(created.map.id, [
+            {
+              _tag: "UpsertMapNode",
+              node: makeDiagramNodeInput(
+                MapNodeId.make(crypto.randomUUID()),
+                "node",
+                `Rollback node for ${invalidCase.label}`
+              ),
+            },
+            {
+              _tag: "UpsertMapEdge",
+              edge: makeDiagramEdgeInput({
+                id: MapEdgeId.make(crypto.randomUUID()),
+                kind: "link",
+                label: "invalid style",
+                sourceNodeId: seedNode.id,
+                targetNodeId,
+                data: invalidCase.data,
+              }),
+            },
+          ]);
+          const after = yield* client.maps.getMap({
+            params: { id: created.map.id },
+          });
+          assert.deepStrictEqual(after, baseline);
+        }
+      }).pipe(Effect.provide(TestServerLayer))
+  );
+
+  it.live(
+    "Read old empty edge data → validates and resolves defaults and capabilities from shared helpers",
+    () =>
+      Effect.gen(function* readOldEmptyEdgeData() {
+        const client = yield* HttpApiClient.make(Api);
+        const created = yield* client.maps.createMap({
+          payload: { title: "Legacy edge data", mapType: "freeform" },
+        });
+        const [seedNode] = created.nodes;
+        assert.isDefined(seedNode);
+        const targetNodeId = insertMapNode({
+          mapId: created.map.id,
+          kind: "node",
+          label: "Legacy target",
+          data: {},
+        });
+        const edgeId = insertMapEdge({
+          mapId: created.map.id,
+          kind: "link",
+          label: "legacy",
+          sourceNodeId: seedNode.id,
+          targetNodeId,
+          data: {},
+        });
+
+        const detail = yield* client.maps.getMap({
+          params: { id: created.map.id },
+        });
+        const legacyEdge = detail.edges.find((edge) => edge.id === edgeId);
+        assert.isDefined(legacyEdge);
+        assert.deepStrictEqual(legacyEdge.data, {});
+
+        assert.deepStrictEqual(resolveEdgeStyle("freeform", legacyEdge.data), {
+          strokeColor: "default",
+          strokeWidth: 2,
+          strokeStyle: "solid",
+          arrowType: "curved",
+          arrowheads: "none",
+        });
+        assert.deepStrictEqual(resolveEdgeStyle("sequence", {}), {
+          strokeColor: "default",
+          strokeWidth: 2,
+          strokeStyle: "solid",
+          arrowType: "straight",
+          arrowheads: "end",
+        });
+        assert.deepStrictEqual(resolveEdgeStyle("er", {}), {
+          strokeColor: "default",
+          strokeWidth: 2,
+          strokeStyle: "solid",
+          arrowType: "straight",
+          arrowheads: "none",
+        });
+        assert.deepStrictEqual(resolveEdgeStyle("flow", {}), {
+          strokeColor: "default",
+          strokeWidth: 2,
+          strokeStyle: "solid",
+          arrowType: "straight",
+          arrowheads: "end",
+        });
+        assert.deepStrictEqual(
+          resolveEdgeStyle("sequence", {
+            strokeColor: "mint",
+            strokeStyle: "dotted",
+            strokeWidth: 4,
+            arrowType: "curved",
+            arrowheads: "both",
+          }),
+          {
+            strokeColor: "mint",
+            strokeWidth: 2,
+            strokeStyle: "solid",
+            arrowType: "straight",
+            arrowheads: "end",
+          }
+        );
+        assert.deepStrictEqual(
+          resolveEdgeStyle("flow", {
+            strokeColor: "amber",
+            strokeWidth: 4,
+            strokeStyle: "dotted",
+            arrowType: "curved",
+            arrowheads: "start",
+          }),
+          {
+            strokeColor: "amber",
+            strokeWidth: 4,
+            strokeStyle: "dotted",
+            arrowType: "curved",
+            arrowheads: "end",
+          }
+        );
+
+        const freeformCapabilities =
+          edgeStyleCapabilitiesForMapType("freeform");
+        assert.deepStrictEqual(freeformCapabilities.strokeColors, [
+          "default",
+          "blue",
+          "violet",
+          "mint",
+          "amber",
+          "danger",
+        ]);
+        assert.deepStrictEqual(freeformCapabilities.strokeWidths, [1, 2, 4]);
+        assert.deepStrictEqual(freeformCapabilities.strokeStyles, [
+          "solid",
+          "dashed",
+          "dotted",
+        ]);
+        assert.deepStrictEqual(freeformCapabilities.arrowTypes, [
+          "straight",
+          "curved",
+        ]);
+        assert.deepStrictEqual(freeformCapabilities.arrowheads, [
+          "none",
+          "start",
+          "end",
+          "both",
+        ]);
+
+        const sequenceCapabilities =
+          edgeStyleCapabilitiesForMapType("sequence");
+        assert.deepStrictEqual(sequenceCapabilities.strokeWidths, []);
+        assert.deepStrictEqual(sequenceCapabilities.strokeStyles, [
+          "solid",
+          "dashed",
+        ]);
+        assert.deepStrictEqual(sequenceCapabilities.arrowTypes, []);
+        assert.deepStrictEqual(sequenceCapabilities.arrowheads, []);
+
+        const erCapabilities = edgeStyleCapabilitiesForMapType("er");
+        assert.deepStrictEqual(erCapabilities.strokeWidths, []);
+        assert.deepStrictEqual(erCapabilities.strokeStyles, [
+          "solid",
+          "dashed",
+        ]);
+        assert.deepStrictEqual(erCapabilities.arrowTypes, []);
+        assert.deepStrictEqual(erCapabilities.arrowheads, []);
+
+        const flowCapabilities = edgeStyleCapabilitiesForMapType("flow");
+        assert.deepStrictEqual(flowCapabilities.strokeWidths, [1, 2, 4]);
+        assert.deepStrictEqual(flowCapabilities.strokeStyles, [
+          "solid",
+          "dashed",
+          "dotted",
+        ]);
+        assert.deepStrictEqual(flowCapabilities.arrowTypes, [
+          "straight",
+          "curved",
+        ]);
+        assert.deepStrictEqual(flowCapabilities.arrowheads, []);
       }).pipe(Effect.provide(TestServerLayer))
   );
 });

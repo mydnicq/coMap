@@ -83,7 +83,9 @@ const validateEdgeInput = (
         "coMap edit map error: edge kind is not approved for this map type",
     });
   }
-  const validation = Schema.decodeResult(kindPreset.dataSchema)(input.data);
+  const validation = Schema.decodeResult(kindPreset.dataSchema, {
+    onExcessProperty: "error",
+  })(input.data);
   if (Result.isFailure(validation)) {
     return new MapEditInvalid({
       reason: "coMap edit map error: edge data is invalid for its kind",

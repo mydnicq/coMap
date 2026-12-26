@@ -1,9 +1,22 @@
-import { applyMapEditOperations, MapDetail } from "@comap/shared";
+import {
+  applyMapEditOperations,
+  diagramStrokeColorPalette,
+  edgeStyleCapabilitiesForMapType,
+  MapDetail,
+  resolveEdgeStyle,
+} from "@comap/shared";
 import type {
+  DiagramArrowheads,
+  DiagramArrowType,
+  DiagramStrokeColor,
+  DiagramStrokeStyle,
+  DiagramStrokeWidth,
+  EdgeStyleCapabilities,
   MapEdgeId,
   MapEdgeInput,
   MapEditOperation,
   MapNodeId,
+  ResolvedEdgeStyle,
 } from "@comap/shared";
 import { Schema } from "effect";
 import { Command, Component, Mount, UiStruct } from "effect/ui";
@@ -18,6 +31,7 @@ import {
   ObserveDiagramCanvas,
 } from "./diagram-canvas-mounts.ts";
 import {
+  buildDiagramEdgeStyleOperations,
   copyDiagramSelection,
   createDiagramEdgeInput,
   createDiagramNodeInput,
@@ -77,6 +91,96 @@ const DIAGRAM_WHEEL_ZOOM_SENSITIVITY = 0.0015;
 const DIAGRAM_MARQUEE_MIN_PIXELS = 3;
 const DIAGRAM_SAVED_VISIBLE_MS = 2000;
 const DIAGRAM_EDGE_LABEL_LINE_HEIGHT = 14;
+const DIAGRAM_CONNECT_DRAG_MIN_DISTANCE = 12;
+
+const diagramEdgeStrokeByColor: Record<DiagramStrokeColor, string> = {
+  default: "var(--connector)",
+  blue: "var(--blue)",
+  violet: "var(--violet)",
+  mint: "var(--mint)",
+  amber: "var(--amber)",
+  danger: "var(--danger)",
+};
+
+const diagramEdgeArrowMarkerIdByColor: Record<DiagramStrokeColor, string> = {
+  default: "diagram-arrow-default",
+  blue: "diagram-arrow-blue",
+  violet: "diagram-arrow-violet",
+  mint: "diagram-arrow-mint",
+  amber: "diagram-arrow-amber",
+  danger: "diagram-arrow-danger",
+};
+
+const diagramEdgeArrowMarkerUrlByColor: Record<DiagramStrokeColor, string> = {
+  default: "url(#diagram-arrow-default)",
+  blue: "url(#diagram-arrow-blue)",
+  violet: "url(#diagram-arrow-violet)",
+  mint: "url(#diagram-arrow-mint)",
+  amber: "url(#diagram-arrow-amber)",
+  danger: "url(#diagram-arrow-danger)",
+};
+
+const DIAGRAM_BRAND_ARROW_MARKER_ID = "diagram-arrow-brand";
+const DIAGRAM_BRAND_ARROW_MARKER_URL = "url(#diagram-arrow-brand)";
+
+const diagramStrokeColorLabelByColor: Record<DiagramStrokeColor, string> = {
+  default: "Default",
+  blue: "Blue",
+  violet: "Violet",
+  mint: "Mint",
+  amber: "Amber",
+  danger: "Danger",
+};
+
+const diagramEdgeDashArrayByStyle: Record<
+  DiagramStrokeStyle,
+  string | undefined
+> = {
+  solid: undefined,
+  dashed: "8 6",
+  dotted: "1 5",
+};
+
+const diagramStrokeWidthClassByWidth: Record<DiagramStrokeWidth, string> = {
+  1: "w1",
+  2: "w2",
+  4: "w4",
+};
+
+const diagramStrokeWidthLabelByWidth: Record<DiagramStrokeWidth, string> = {
+  1: "Width 1",
+  2: "Width 2",
+  4: "Width 4",
+};
+
+const diagramStrokeStyleLabelByStyle: Record<DiagramStrokeStyle, string> = {
+  solid: "Solid",
+  dashed: "Dashed",
+  dotted: "Dotted",
+};
+
+interface DiagramEdgeStyleOption {
+  readonly label: string;
+  readonly icon: IconName;
+}
+
+const diagramEdgeArrowTypeOptionByType: Record<
+  DiagramArrowType,
+  DiagramEdgeStyleOption
+> = {
+  straight: { label: "Straight", icon: "edgeArrowStraight" },
+  curved: { label: "Curved", icon: "edgeArrowCurved" },
+};
+
+const diagramEdgeArrowheadsOptionByArrowheads: Record<
+  DiagramArrowheads,
+  DiagramEdgeStyleOption
+> = {
+  none: { label: "No arrowheads", icon: "edgeArrowheadNone" },
+  start: { label: "Start", icon: "edgeArrowheadStart" },
+  end: { label: "End", icon: "edgeArrowheadEnd" },
+  both: { label: "Both ends", icon: "edgeArrowheadBoth" },
+};
 
 const DiagramInlineLabelTextarea = Html.ref(
   "DiagramCanvas.inlineLabel",
@@ -486,8 +590,83 @@ const renderDiagramConnectPreview = (
     : h.path
         .key("connect-preview")
         .class("diagram-connect-preview")
-        .attr("d", path);
+        .attr("d", path)
+        .attr("marker-end", DIAGRAM_BRAND_ARROW_MARKER_URL);
 };
+
+interface DiagramArrowMarkerOptions {
+  readonly key: string;
+  readonly id: string;
+  readonly colorClass: string;
+}
+
+const renderDiagramArrowMarker = (
+  h: Html.H<DiagramCanvasMessageType>,
+  options: DiagramArrowMarkerOptions
+) =>
+  h.marker
+    .key(options.key)
+    .id(options.id)
+    .class("diagram-arrow", options.colorClass)
+    .attrs({
+      viewBox: "0 0 10 10",
+      refX: "9",
+      refY: "5",
+      markerWidth: "16",
+      markerHeight: "16",
+      markerUnits: "userSpaceOnUse",
+      orient: "auto-start-reverse",
+    })
+    .children(h.path.attr("d", "M0 0 L10 5 L0 10 Z"));
+
+const renderDiagramArrowLayer = (
+  h: Html.H<DiagramCanvasMessageType>,
+  scene: DiagramScene,
+  selectedEdgeIds: ReadonlySet<MapEdgeId>
+) =>
+  h.svg
+    .key("diagram-arrow-layer")
+    .class("wires", "diagram-arrow-layer")
+    .attr("aria-hidden", "true")
+    .children(
+      h.defs(
+        diagramStrokeColorPalette.map((color) =>
+          renderDiagramArrowMarker(h, {
+            key: `diagram-arrow:${color}`,
+            id: diagramEdgeArrowMarkerIdByColor[color],
+            colorClass: color,
+          })
+        ),
+        renderDiagramArrowMarker(h, {
+          key: "diagram-arrow:brand",
+          id: DIAGRAM_BRAND_ARROW_MARKER_ID,
+          colorClass: "brand",
+        })
+      ),
+      scene.edges.flatMap((sceneEdge) => {
+        if (!sceneEdge.markerStart && !sceneEdge.markerEnd) {
+          return [];
+        }
+        const selected = selectedEdgeIds.has(sceneEdge.edge.id);
+        const arrowMarkerUrl = selected
+          ? DIAGRAM_BRAND_ARROW_MARKER_URL
+          : diagramEdgeArrowMarkerUrlByColor[sceneEdge.strokeColor];
+        return [
+          h.path
+            .key(`edge-arrows:${sceneEdge.edge.id}`)
+            .class("diagram-edge-arrows")
+            .attr("d", sceneEdge.path)
+            .attr(
+              "marker-start",
+              sceneEdge.markerStart ? arrowMarkerUrl : undefined
+            )
+            .attr(
+              "marker-end",
+              sceneEdge.markerEnd ? arrowMarkerUrl : undefined
+            ),
+        ];
+      })
+    );
 
 const renderDiagramWires = (
   h: Html.H<DiagramCanvasMessageType>,
@@ -501,21 +680,6 @@ const renderDiagramWires = (
     .class("wires", "diagram-wires")
     .attr("aria-hidden", "true")
     .children(
-      h.defs(
-        h.marker
-          .id("diagram-arrow")
-          .class("diagram-arrow")
-          .attrs({
-            viewBox: "0 0 10 10",
-            refX: "9",
-            refY: "5",
-            markerWidth: "8",
-            markerHeight: "8",
-            markerUnits: "userSpaceOnUse",
-            orient: "auto",
-          })
-          .children(h.path.attr("d", "M0 0 L10 5 L0 10 Z"))
-      ),
       scene.lifelines.map((lifeline, index) =>
         h.line
           .key(`lifeline:${index}`)
@@ -527,20 +691,22 @@ const renderDiagramWires = (
             y2: String(lifeline.bottom),
           })
       ),
-      scene.edges.map((sceneEdge) =>
-        h.path
+      scene.edges.map((sceneEdge) => {
+        const selected = selectedEdgeIds.has(sceneEdge.edge.id);
+        return h.path
           .key(`edge:${sceneEdge.edge.id}`)
           .class("diagram-edge")
           .attr("d", sceneEdge.path)
+          .style({
+            "--edge-stroke": diagramEdgeStrokeByColor[sceneEdge.strokeColor],
+            strokeWidth: String(sceneEdge.strokeWidth),
+          })
           .attr(
-            "data-selected",
-            selectedEdgeIds.has(sceneEdge.edge.id) ? "true" : undefined
+            "stroke-dasharray",
+            diagramEdgeDashArrayByStyle[sceneEdge.strokeStyle]
           )
-          .attr(
-            "marker-end",
-            sceneEdge.markerEnd ? "url(#diagram-arrow)" : undefined
-          )
-      ),
+          .attr("data-selected", selected ? "true" : undefined);
+      }),
       scene.edges.map((sceneEdge) =>
         h.path
           .key(`edge-hit:${sceneEdge.edge.id}`)
@@ -700,12 +866,53 @@ const diagramNodeEditingSize = (
   };
 };
 
+interface DiagramNodeConnectHighlight {
+  readonly source: boolean;
+  readonly target: boolean;
+}
+
+interface DiagramConnectionHighlightState {
+  readonly sourceNodeId: MapNodeId | null;
+  readonly targetNodeId: MapNodeId | null;
+}
+
+const diagramConnectionHighlightState = (
+  scene: DiagramScene,
+  interaction: DiagramEditorInteraction
+): DiagramConnectionHighlightState => {
+  if (interaction._tag !== "ConnectingEdge") {
+    return { sourceNodeId: null, targetNodeId: null };
+  }
+  return {
+    sourceNodeId: interaction.sourceNodeId,
+    targetNodeId: interaction.dragged
+      ? diagramEditorNodeAtWorldPoint(scene, {
+          x: interaction.currentWorldX,
+          y: interaction.currentWorldY,
+        })
+      : null,
+  };
+};
+
+const diagramNodeConnectHighlight = (
+  sceneNode: DiagramSceneNode,
+  mapType: MapDetail["map"]["mapType"],
+  state: DiagramConnectionHighlightState
+): DiagramNodeConnectHighlight | null => {
+  const source = state.sourceNodeId === sceneNode.node.id;
+  const target =
+    state.targetNodeId === sceneNode.node.id &&
+    (state.targetNodeId !== state.sourceNodeId || mapType === "sequence");
+  return source || target ? { source, target } : null;
+};
+
 const renderDiagramNode = (
   h: Html.H<DiagramCanvasMessageType>,
   detail: MapDetail,
   sceneNode: DiagramSceneNode,
   selected: boolean,
-  nodeDraft: DiagramNodeEditingDraft | null
+  nodeDraft: DiagramNodeEditingDraft | null,
+  connectHighlight: DiagramNodeConnectHighlight | null
 ) => {
   const isEditing = nodeDraft !== null;
   const isEntity = detail.map.mapType === "er" && sceneNode.shape === "entity";
@@ -757,7 +964,14 @@ const renderDiagramNode = (
   };
   const nodeBase = h.div
     .key(sceneNode.node.id)
-    .class("map-node", "diagram-node", sceneNode.shape, isEditing && "editing")
+    .class(
+      "map-node",
+      "diagram-node",
+      sceneNode.shape,
+      isEditing && "editing",
+      connectHighlight?.source === true && "connect-source",
+      connectHighlight?.target === true && "connect-target"
+    )
     .attr("role", isEditing ? "group" : "button")
     .style(nodeStyle);
   const node =
@@ -1207,6 +1421,25 @@ const renderDiagramSaveStatus = (
   return null;
 };
 
+const renderDiagramEdgeToolHint = (
+  h: Html.H<DiagramCanvasMessageType>,
+  detail: MapDetail,
+  model: DiagramEditorModel
+) => {
+  if (model.tool !== "edge") {
+    return null;
+  }
+  const edgeTool = getDiagramEdgeTool(detail.map.mapType);
+  if (edgeTool === null) {
+    return null;
+  }
+  return h.p
+    .class("diagram-edge-hint")
+    .children(
+      `Drag between two nodes to add a ${edgeTool.displayName.toLowerCase()}.`
+    );
+};
+
 interface DiagramToolbarButtonOptions {
   readonly key: string;
   readonly title: string;
@@ -1361,6 +1594,201 @@ const renderDiagramZoomToolbar = (
     );
 };
 
+const renderDiagramEdgeStrokeColorSection = (
+  h: Html.H<DiagramCanvasMessageType>,
+  capabilities: EdgeStyleCapabilities,
+  style: ResolvedEdgeStyle
+) =>
+  h.div.class("diagram-style-section").children(
+    h.p.class("diagram-style-label").children("Stroke color"),
+    h.div.class("diagram-style-swatches").children(
+      capabilities.strokeColors.map((color) =>
+        h.button
+          .key(`edge-style-color:${color}`)
+          .attr("type", "button")
+          .class("diagram-style-swatch")
+          .style({ "--swatch": diagramEdgeStrokeByColor[color] })
+          .attrs({
+            title: diagramStrokeColorLabelByColor[color],
+            "aria-label": diagramStrokeColorLabelByColor[color],
+            "aria-pressed": style.strokeColor === color ? "true" : "false",
+          })
+          .on("click", () =>
+            DiagramEditorMessage.UpdatedDiagramEdgeStyle({
+              field: "strokeColor",
+              value: color,
+            })
+          )
+      )
+    )
+  );
+
+const renderDiagramEdgeStrokeWidthSection = (
+  h: Html.H<DiagramCanvasMessageType>,
+  capabilities: EdgeStyleCapabilities,
+  style: ResolvedEdgeStyle
+) =>
+  h.div.class("diagram-style-section").children(
+    h.p.class("diagram-style-label").children("Stroke width"),
+    h.div.class("diagram-style-options").children(
+      capabilities.strokeWidths.map((width) =>
+        h.button
+          .key(`edge-style-width:${width}`)
+          .attr("type", "button")
+          .class("diagram-style-option")
+          .attrs({
+            title: diagramStrokeWidthLabelByWidth[width],
+            "aria-label": diagramStrokeWidthLabelByWidth[width],
+            "aria-pressed": style.strokeWidth === width ? "true" : "false",
+          })
+          .on("click", () =>
+            DiagramEditorMessage.UpdatedDiagramEdgeStyle({
+              field: "strokeWidth",
+              value: width,
+            })
+          )
+          .children(
+            h.span.class(
+              "diagram-style-line",
+              diagramStrokeWidthClassByWidth[width]
+            )
+          )
+      )
+    )
+  );
+
+const renderDiagramEdgeStrokeStyleSection = (
+  h: Html.H<DiagramCanvasMessageType>,
+  capabilities: EdgeStyleCapabilities,
+  style: ResolvedEdgeStyle
+) =>
+  h.div.class("diagram-style-section").children(
+    h.p.class("diagram-style-label").children("Stroke style"),
+    h.div.class("diagram-style-options").children(
+      capabilities.strokeStyles.map((strokeStyle) =>
+        h.button
+          .key(`edge-style-line:${strokeStyle}`)
+          .attr("type", "button")
+          .class("diagram-style-option")
+          .attrs({
+            title: diagramStrokeStyleLabelByStyle[strokeStyle],
+            "aria-label": diagramStrokeStyleLabelByStyle[strokeStyle],
+            "aria-pressed":
+              style.strokeStyle === strokeStyle ? "true" : "false",
+          })
+          .on("click", () =>
+            DiagramEditorMessage.UpdatedDiagramEdgeStyle({
+              field: "strokeStyle",
+              value: strokeStyle,
+            })
+          )
+          .children(h.span.class("diagram-style-line", strokeStyle))
+      )
+    )
+  );
+
+const renderDiagramEdgeArrowTypeSection = (
+  h: Html.H<DiagramCanvasMessageType>,
+  capabilities: EdgeStyleCapabilities,
+  style: ResolvedEdgeStyle
+) =>
+  h.div.class("diagram-style-section").children(
+    h.p.class("diagram-style-label").children("Arrow type"),
+    h.div.class("diagram-style-options").children(
+      capabilities.arrowTypes.map((arrowType) => {
+        const option = diagramEdgeArrowTypeOptionByType[arrowType];
+        return h.button
+          .key(`edge-style-arrow:${arrowType}`)
+          .attr("type", "button")
+          .class("diagram-style-option")
+          .attrs({
+            title: option.label,
+            "aria-label": option.label,
+            "aria-pressed": style.arrowType === arrowType ? "true" : "false",
+          })
+          .on("click", () =>
+            DiagramEditorMessage.UpdatedDiagramEdgeStyle({
+              field: "arrowType",
+              value: arrowType,
+            })
+          )
+          .children(Icon(h, option.icon));
+      })
+    )
+  );
+
+const renderDiagramEdgeArrowheadsSection = (
+  h: Html.H<DiagramCanvasMessageType>,
+  capabilities: EdgeStyleCapabilities,
+  style: ResolvedEdgeStyle
+) =>
+  h.div.class("diagram-style-section").children(
+    h.p.class("diagram-style-label").children("Arrowheads"),
+    h.div.class("diagram-style-options").children(
+      capabilities.arrowheads.map((arrowheads) => {
+        const option = diagramEdgeArrowheadsOptionByArrowheads[arrowheads];
+        return h.button
+          .key(`edge-style-arrowheads:${arrowheads}`)
+          .attr("type", "button")
+          .class("diagram-style-option")
+          .attrs({
+            title: option.label,
+            "aria-label": option.label,
+            "aria-pressed": style.arrowheads === arrowheads ? "true" : "false",
+          })
+          .on("click", () =>
+            DiagramEditorMessage.UpdatedDiagramEdgeStyle({
+              field: "arrowheads",
+              value: arrowheads,
+            })
+          )
+          .children(Icon(h, option.icon));
+      })
+    )
+  );
+
+const renderDiagramEdgeStylePanel = (
+  h: Html.H<DiagramCanvasMessageType>,
+  detail: MapDetail,
+  scene: DiagramScene,
+  selectedEdgeIds: readonly MapEdgeId[]
+) => {
+  const [firstSelectedEdgeId] = selectedEdgeIds;
+  if (firstSelectedEdgeId === undefined) {
+    return null;
+  }
+  const sceneEdge = scene.edges.find(
+    (item) => item.edge.id === firstSelectedEdgeId
+  );
+  if (sceneEdge === undefined) {
+    return null;
+  }
+  const { mapType } = detail.map;
+  const capabilities = edgeStyleCapabilitiesForMapType(mapType);
+  const style = resolveEdgeStyle(mapType, sceneEdge.edge.data);
+  return h.div
+    .class("diagram-style-panel")
+    .attr("role", "group")
+    .attr("aria-label", "Edge style")
+    .children(
+      capabilities.strokeColors.length > 0
+        ? renderDiagramEdgeStrokeColorSection(h, capabilities, style)
+        : null,
+      capabilities.strokeWidths.length > 0
+        ? renderDiagramEdgeStrokeWidthSection(h, capabilities, style)
+        : null,
+      capabilities.strokeStyles.length > 0
+        ? renderDiagramEdgeStrokeStyleSection(h, capabilities, style)
+        : null,
+      capabilities.arrowTypes.length > 0
+        ? renderDiagramEdgeArrowTypeSection(h, capabilities, style)
+        : null,
+      capabilities.arrowheads.length > 0
+        ? renderDiagramEdgeArrowheadsSection(h, capabilities, style)
+        : null
+    );
+};
+
 /** Renders the editable pan and zoom canvas for one map diagram. */
 export const DiagramCanvas = Html.component({
   name: "DiagramCanvas",
@@ -1416,8 +1844,11 @@ export const DiagramCanvas = Html.component({
           interaction: DiagramEditorInteraction.ConnectingEdge({
             pointerId,
             sourceNodeId: nodeId,
+            startWorldX: world.x,
+            startWorldY: world.y,
             currentWorldX: world.x,
             currentWorldY: world.y,
+            dragged: false,
           }),
         });
       }
@@ -1605,11 +2036,18 @@ export const DiagramCanvas = Html.component({
         }
         case "ConnectingEdge": {
           const world = diagramPointerWorldPoint(model, x, y);
+          const dragged =
+            interaction.dragged ||
+            Math.hypot(
+              world.x - interaction.startWorldX,
+              world.y - interaction.startWorldY
+            ) >= DIAGRAM_CONNECT_DRAG_MIN_DISTANCE;
           return $.evolve({
             interaction: DiagramEditorInteraction.ConnectingEdge({
               ...interaction,
               currentWorldX: world.x,
               currentWorldY: world.y,
+              dragged,
             }),
           });
         }
@@ -1732,11 +2170,17 @@ export const DiagramCanvas = Html.component({
           const world = diagramPointerWorldPoint(model, x, y);
           const targetNodeId = diagramEditorNodeAtWorldPoint(scene, world);
           const edgeTool = getDiagramEdgeTool(detail.map.mapType);
-          if (targetNodeId === null || edgeTool === null) {
+          const isSameNode = targetNodeId === interaction.sourceNodeId;
+          const allowSelfEdge =
+            detail.map.mapType === "sequence" && interaction.dragged;
+          if (
+            !interaction.dragged ||
+            targetNodeId === null ||
+            edgeTool === null ||
+            (isSameNode && !allowSelfEdge)
+          ) {
             return $.evolve({
               interaction: DiagramEditorInteraction.Idle(),
-              tool: "select",
-              selectedNodeToolKind: null,
             });
           }
           const edge = createDiagramEdgeInput({
@@ -2323,6 +2767,23 @@ export const DiagramCanvas = Html.component({
         }),
       });
     },
+    UpdatedDiagramEdgeStyle: ($, { field, value }) => {
+      const { detail } = $.props;
+      const scene = buildDiagramScene(detail);
+      const selection = diagramEffectiveSelection(scene, $.model);
+      const selectedEdgeIds = new Set(selection.edgeIds);
+      const edges = detail.edges.filter((edge) => selectedEdgeIds.has(edge.id));
+      const operations = buildDiagramEdgeStyleOperations({
+        mapType: detail.map.mapType,
+        edges,
+        field,
+        value,
+      });
+      if (operations.length === 0) {
+        return $.model;
+      }
+      return recordDiagramEditStep($, operations);
+    },
     CommittedDiagramInlineEditor: ($, { focusViewport }) =>
       commitDiagramInlineEditingStep($, focusViewport),
     SucceededDiagramEdit: ($, { action, entryId, operations, inverse }) => {
@@ -2488,6 +2949,10 @@ export const DiagramCanvas = Html.component({
     const editingNodeDraft = diagramNodeEditingDraft(model);
     const editingEdgeDraft = diagramEdgeEditingDraft(model);
     const editingEdgeId = editingEdgeDraft?.edgeId ?? null;
+    const connectionHighlight = diagramConnectionHighlightState(
+      scene,
+      model.interaction
+    );
     const selectionBounds =
       effectiveSelection.nodeIds.length === 0
         ? null
@@ -2635,9 +3100,15 @@ export const DiagramCanvas = Html.component({
                     editingNodeDraft !== null &&
                       editingNodeDraft.nodeId === sceneNode.node.id
                       ? editingNodeDraft
-                      : null
+                      : null,
+                    diagramNodeConnectHighlight(
+                      sceneNode,
+                      detail.map.mapType,
+                      connectionHighlight
+                    )
                   )
                 ),
+                renderDiagramArrowLayer(h, scene, selectedEdgeIds),
                 editingEdgeDraft === null
                   ? null
                   : renderDiagramInlineEdgeEditor(
@@ -2662,6 +3133,12 @@ export const DiagramCanvas = Html.component({
                     height: `${marquee.height}px`,
                   })
           ),
+        renderDiagramEdgeStylePanel(
+          h,
+          detail,
+          scene,
+          effectiveSelection.edgeIds
+        ),
         scene.empty &&
           h.p.class("diagram-empty").children("This map is empty."),
         h.div
@@ -2675,6 +3152,7 @@ export const DiagramCanvas = Html.component({
               canUndo,
               canRedo
             ),
+            renderDiagramEdgeToolHint(h, detail, model),
             renderDiagramSaveStatus(h, model)
           ),
         renderDiagramZoomToolbar(h, model.zoom)
